@@ -1,0 +1,91 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 30; 30; 30
+    Fixed Frame: map
+    Frame Rate: 20
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid (0.5 m)
+      Enabled: true
+      Reference Frame: frontarc_center
+      Cell Size: 0.5
+      Plane Cell Count: 80
+    - Class: rviz_default_plugins/PointCloud2
+      Name: D455 local cloud
+      Enabled: true
+      Topic:
+        Value: /frontarc/depth_points
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+        Depth: 1
+      Position Transformer: XYZ
+      Color Transformer: AxisColor
+      Axis: Z
+      Style: Points
+      Size (Pixels): 3
+      Selectable: false
+      Decay Time: 2
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Heading and goal
+      Enabled: true
+      Topic:
+        Value: /frontarc/markers
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+        Depth: 1
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Best trajectory
+      Enabled: true
+      Topic:
+        Value: /frontarc/best_traj_visual
+        Durability Policy: Volatile
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+        Depth: 1
+      Position Transformer: XYZ
+      Style: Points
+      Size (Pixels): 5
+      Color Transformer: FlatColor
+      Color: 255; 60; 40
+      Selectable: false
+      Decay Time: 0.3
+    - Class: rviz_default_plugins/Image
+      Name: D455 depth
+      Enabled: true
+      Topic:
+        Value: /camera/camera/depth/image_rect_raw
+        Durability Policy: Volatile
+        Reliability Policy: Best Effort
+        History Policy: Keep Last
+        Depth: 1
+      Normalize Range: true
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Value: /goal_pose
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Target Frame: frontarc_center
+      Scale: 70
+      Angle: 0
+      X: 0
+      Y: 0
+Window Geometry:
+  Width: 1400
+  Height: 900

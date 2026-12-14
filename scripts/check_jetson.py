@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Read-only installation checks. No ROS nodes, service calls or PX4 connection."""
+import ctypes
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+
+
+def verify(executables):
+    import cv2
+    import numpy as np
+    import scipy
+    import tensorrt as trt
+    import rclpy
+    from rclpy.type_support import check_for_type_support
+    from rclpy.publisher import Publisher
+    from rclpy.subscription import Subscription
+    from ament_index_python.packages import get_package_prefix, get_package_share_directory
+    from mavros_msgs.msg import ExtendedState, PositionTarget, State
+    from mavros_msgs.srv import CommandBool, CommandLong
+    from std_srvs.srv import Trigger
+    from sensor_msgs.msg import Image, CameraInfo, PointCloud2
+    from visualization_msgs.msg import MarkerArray
+    from tf2_ros import StaticTransformBroadcaster
+    from nav_msgs.msg import Odometry
+    from geometry_msgs.msg import PoseStamped
+    from std_msgs.msg import String
+
+    def require(ok, detail):
+        if not ok:
+            raise RuntimeError(detail)
+
+    def version(pkg):
+        return subprocess.check_output(['dpkg-query', '-W', '-f=${Version}', pkg], text=True)
+
+    require(platform.machine() == 'aarch64' and sys.version_info[:2] == (3, 10), 'Need Jetson Python 3.10')
+    require('VERSION_ID="22.04"' in Path('/etc/os-release').read_text(), 'Need Ubuntu Jammy')
+    require(version('nvidia-l4t-core').startswith('36.5.2'), 'Expected L4T 36.5.2')
+    require(version('nvidia-jetpack').startswith('6.2.3'), 'Expected nvidia-jetpack 6.2.3')
+    require(Path(trt.__file__).resolve().is_relative_to('/usr/lib/python3.10/dist-packages'),
+            'Use the JetPack TensorRT bindings, remove pip/conda TensorRT')
+    print('FrontArc Python', sys.executable)
+    require(trt.__version__.startswith('10.3.'), 'Expected TensorRT 10.3')
+    print('OpenCV', cv2.__version__, 'NumPy', np.__version__, 'SciPy', scipy.__version__, 'TRT', trt.__version__)
+    for name in ('execute_async_v3', 'set_tensor_address'):
+        require(hasattr(trt.IExecutionContext, name), name)
+    from frontarc.engine import cuda_runtime
+    library = cuda_runtime()
+    count = ctypes.c_int()
+    require(library.cudaGetDeviceCount(ctypes.byref(count)) == 0 and count.value > 0, 'CUDA device unavailable')
+    require(shutil.which('trtexec') or Path('/usr/src/tensorrt/bin/trtexec').is_file(), 'Install libnvinfer-bin')
+    require(hasattr(Publisher, 'wait_for_all_acked') and hasattr(Subscription, 'topic_name'), 'rclpy API')
+    require(hasattr(rclpy, 'try_shutdown') and '/humble/' in rclpy.__file__, 'Source Humble')
+    for msg in (Odometry, State, ExtendedState, PositionTarget, CommandBool.Request, CommandLong.Request,
+                Trigger.Request,
+                Image, CameraInfo, PointCloud2, MarkerArray, PoseStamped, String):
+        check_for_type_support(msg)
+        msg()
+    require((ExtendedState.LANDED_STATE_ON_GROUND, ExtendedState.LANDED_STATE_IN_AIR,
+             ExtendedState.LANDED_STATE_TAKEOFF, ExtendedState.LANDED_STATE_LANDING) == (1, 2, 3, 4),
+            'ExtendedState constants')
+    from frontarc.flight import POSITION, VERTICAL_RATE
+    m = PositionTarget
+    require(m.FRAME_LOCAL_NED == 1 and POSITION == (m.IGNORE_AFX | m.IGNORE_AFY | m.IGNORE_AFZ |
+            m.IGNORE_YAW_RATE) and VERTICAL_RATE == (POSITION | m.IGNORE_PZ), 'PositionTarget constants')
+    share = Path(get_package_share_directory('front_arc_fly'))
+    for name in ('bringup.launch.xml', 'orin.launch.py'):
+        require((share/'launch'/name).is_file(), f'Missing {name}, rebuild front_arc_fly')
+    for name in ['frontarc.onnx', 'lattice.npz', 'reference.npz']:
+        require((share/'models'/name).is_file(), name)
+    require((share/'config/frontarc.rviz').is_file(), 'Missing RViz configuration')
+    require((Path(get_package_prefix('rviz2'))/'lib/rviz2/rviz2').is_file(), 'Install ros-humble-rviz2')
+    require((share/'models/frontarc.onnx').stat().st_size > 10**6, 'Missing binary ONNX model')
+    require((Path(get_package_share_directory('mavros'))/'launch/px4.launch').is_file(), 'MAVROS launch')
+    launch = Path(get_package_share_directory('realsense2_camera'))/'launch/rs_launch.py'
+    require('depth_module.depth_profile' in launch.read_text(), 'Check RealSense launch API')
+    require(any((Path(base)/'GeographicLib/geoids/egm96-5.pgm').is_file()
+                for base in ['/usr/share', '/usr/local/share']), 'Missing egm96-5.pgm')
+    for name in ('setpoint_bridge.py', 'takeoff.py', 'land.py', 'frontarc_node.py', 'frontarc_view.py', 'goal.py'):
+        require(shutil.which(str(executables / name)), f'Not executable: {name}')
+    print('FrontArc Jetson dependencies PASS. Still run bench_humble.py with the engine.')
+
+
+if __name__ == '__main__':
+    from ament_index_python.packages import get_package_prefix
+    executables = Path(get_package_prefix('front_arc_fly')) / 'lib/front_arc_fly'
+    sys.path.insert(0, str(executables))
+    from frontarc.runtime import require_conda
+    require_conda()
+    verify(executables)

@@ -1,0 +1,27 @@
+<launch>
+  <!-- For disarmed bench checks use bridge:=false. No flight stage is launched here. -->
+  <arg name="bridge" default="true" description="Start the live MAVROS setpoint bridge" />
+
+  <group scoped="true" forwarding="false">
+    <include file="$(find-pkg-share mavros)/launch/px4.launch">
+      <arg name="fcu_url" value="/dev/ttyACM0:921600" />
+    </include>
+  </group>
+
+  <group scoped="true" forwarding="false">
+    <include file="$(find-pkg-share realsense2_camera)/launch/rs_launch.py">
+      <arg name="camera_namespace" value="camera" />
+      <arg name="camera_name" value="camera" />
+      <arg name="enable_depth" value="true" />
+      <arg name="depth_module.depth_profile" value="848x480x30" />
+      <arg name="enable_color" value="false" />
+      <arg name="enable_gyro" value="false" />
+      <arg name="enable_accel" value="false" />
+      <arg name="align_depth.enable" value="false" />
+      <arg name="pointcloud.enable" value="false" />
+    </include>
+  </group>
+
+  <node if="$(var bridge)" pkg="front_arc_fly" exec="setpoint_bridge.py"
+        args="--live" output="screen" />
+</launch>

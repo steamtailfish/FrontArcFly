@@ -1,0 +1,13 @@
+.DS_Store
+/.vscode/
+/build/
+/install/
+/log/
+/dist/
+__pycache__/
+*.pyc
+*.engine
+*.plan
+*.db3
+*.mcap
+.venv*/
