@@ -17,7 +17,7 @@
 
 MicoVIO 直连 MicoAir743v3，由 PX4 融合。Jetson 通过 `/dev/ttyACM0` 读取里程计。沿用现有飞控配置，无需调整 QGC。
 
-**第一次部署**　按[刷机与安装教程](docs/setup.md)完成 JetPack 6.2.3 Super 刷写、Git 克隆、鱼香 ROS 与 Anaconda 安装和 TensorRT 编译。已部署的设备从下面开始。
+**第一次部署**　已刷完 JetPack 6.2.3，从[安装 Jetson 依赖](docs/setup.md#jetson)开始。还没刷机则从[刷写系统](docs/setup.md#step-1)开始。完成[无桨联调](docs/checks.md)后再使用下方步骤。
 
 > [!CAUTION]
 > 当前版本尚未实飞验证。先完成[拆桨联调](docs/checks.md)和仿真或硬件在环验证，确认起降、遥控接管和断流处置。实飞时保持场地净空，异常时优先遥控接管。

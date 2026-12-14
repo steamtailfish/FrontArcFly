@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only installation checks. No ROS nodes, service calls or PX4 connection."""
 import ctypes
+import importlib
 from pathlib import Path
 import platform
 import shutil
@@ -23,9 +24,8 @@ def verify(executables):
     from std_srvs.srv import Trigger
     from sensor_msgs.msg import Image, CameraInfo, PointCloud2
     from visualization_msgs.msg import MarkerArray
-    from tf2_ros import StaticTransformBroadcaster
+    from geometry_msgs.msg import PoseStamped, TransformStamped
     from nav_msgs.msg import Odometry
-    from geometry_msgs.msg import PoseStamped
     from std_msgs.msg import String
 
     def require(ok, detail):
@@ -41,6 +41,10 @@ def verify(executables):
     require(version('nvidia-jetpack').startswith('6.2.3'), 'Expected nvidia-jetpack 6.2.3')
     require(Path(trt.__file__).resolve().is_relative_to('/usr/lib/python3.10/dist-packages'),
             'Use the JetPack TensorRT bindings, remove pip/conda TensorRT')
+    for module in (cv2, np, scipy):
+        require(Path(module.__file__).resolve().is_relative_to('/usr/lib/python3/dist-packages'),
+                f'Expected Ubuntu {module.__name__}, loaded {module.__file__}. '
+                'Use a clean frontarc Python 3.10 environment.')
     print('FrontArc Python', sys.executable)
     require(trt.__version__.startswith('10.3.'), 'Expected TensorRT 10.3')
     print('OpenCV', cv2.__version__, 'NumPy', np.__version__, 'SciPy', scipy.__version__, 'TRT', trt.__version__)
@@ -53,9 +57,12 @@ def verify(executables):
     require(shutil.which('trtexec') or Path('/usr/src/tensorrt/bin/trtexec').is_file(), 'Install libnvinfer-bin')
     require(hasattr(Publisher, 'wait_for_all_acked') and hasattr(Subscription, 'topic_name'), 'rclpy API')
     require(hasattr(rclpy, 'try_shutdown') and '/humble/' in rclpy.__file__, 'Source Humble')
-    for msg in (Odometry, State, ExtendedState, PositionTarget, CommandBool.Request, CommandLong.Request,
-                Trigger.Request,
-                Image, CameraInfo, PointCloud2, MarkerArray, PoseStamped, String):
+    for srv in (CommandBool, CommandLong, Trigger):
+        check_for_type_support(srv)
+        srv.Request()
+        srv.Response()
+    for msg in (Odometry, State, ExtendedState, PositionTarget, Image, CameraInfo,
+                PointCloud2, MarkerArray, PoseStamped, TransformStamped, String):
         check_for_type_support(msg)
         msg()
     require((ExtendedState.LANDED_STATE_ON_GROUND, ExtendedState.LANDED_STATE_IN_AIR,
@@ -65,13 +72,21 @@ def verify(executables):
     m = PositionTarget
     require(m.FRAME_LOCAL_NED == 1 and POSITION == (m.IGNORE_AFX | m.IGNORE_AFY | m.IGNORE_AFZ |
             m.IGNORE_YAW_RATE) and VERTICAL_RATE == (POSITION | m.IGNORE_PZ), 'PositionTarget constants')
+    for pkg in ('ros2launch', 'ros2pkg', 'ros2run', 'ros2service', 'ros2topic',
+                'launch_xml', 'rviz_default_plugins'):
+        get_package_prefix(pkg)
+    # ros-humble-librealsense2 is a native library without an ament package marker.
+    ctypes.CDLL('librealsense2.so')
     share = Path(get_package_share_directory('front_arc_fly'))
     for name in ('bringup.launch.xml', 'orin.launch.py'):
         require((share/'launch'/name).is_file(), f'Missing {name}, rebuild front_arc_fly')
     for name in ['frontarc.onnx', 'lattice.npz', 'reference.npz']:
         require((share/'models'/name).is_file(), name)
     require((share/'config/frontarc.rviz').is_file(), 'Missing RViz configuration')
-    require((Path(get_package_prefix('rviz2'))/'lib/rviz2/rviz2').is_file(), 'Install ros-humble-rviz2')
+    for pkg, name in (('rviz2', 'rviz2'), ('mavros', 'mavros_node'),
+                      ('realsense2_camera', 'realsense2_camera_node')):
+        binary = Path(get_package_prefix(pkg)) / 'lib' / pkg / name
+        require(shutil.which(str(binary)), f'Missing executable: {binary}')
     require((share/'models/frontarc.onnx').stat().st_size > 10**6, 'Missing binary ONNX model')
     require((Path(get_package_share_directory('mavros'))/'launch/px4.launch').is_file(), 'MAVROS launch')
     launch = Path(get_package_share_directory('realsense2_camera'))/'launch/rs_launch.py'
@@ -80,6 +95,9 @@ def verify(executables):
                 for base in ['/usr/share', '/usr/local/share']), 'Missing egm96-5.pgm')
     for name in ('setpoint_bridge.py', 'takeoff.py', 'land.py', 'frontarc_node.py', 'frontarc_view.py', 'goal.py'):
         require(shutil.which(str(executables / name)), f'Not executable: {name}')
+        # Import installed entry points without entering __main__ or opening a connection.
+        importlib.import_module(Path(name).stem)
+    importlib.import_module('frontarc.vertical_io')
     print('FrontArc Jetson dependencies PASS. Still run bench_humble.py with the engine.')
 
 

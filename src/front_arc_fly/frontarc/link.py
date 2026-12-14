@@ -46,7 +46,7 @@ def monitor(node):
                     return
                 feedback.motion(from_mavros(msg), when)
             except ValueError as exc:
-                feedback.fault = str(exc)
+                feedback.invalid_motion(str(exc))
 
     node.create_subscription(State, '/mavros/state', on_state, SENSOR)
     node.create_subscription(ExtendedState, '/mavros/extended_state', on_landed, SENSOR)

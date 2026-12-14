@@ -39,21 +39,24 @@ sudo ./tools/kernel_flash/l4t_initrd_flash.sh \
   --showlogs --network usb0 --erase-all jetson-orin-nano-devkit-super internal
 ```
 
+<a id="jetson"></a>
+
 ### 1.4 在 Jetson 上安装 CUDA 12.6 和 TensorRT 10.3
 
 刷机完成后，设置用户名、密码并联网。**以下命令都在 Jetson 上执行。**
 
 ```bash
 sudo apt update
-sudo apt install -y nvidia-jetpack=6.2.3+b81 python3-libnvinfer libnvinfer-bin
+sudo apt-get install -y --no-remove software-properties-common systemd udev git wget ca-certificates gnupg
+sudo add-apt-repository -y universe
+sudo apt-get install -y --no-remove nvidia-jetpack=6.2.3+b81 python3-libnvinfer libnvinfer-bin
 ```
 
-这一步从 NVIDIA 软件源下载 [JetPack 6.2.3](https://developer.nvidia.com/embedded/jetpack-sdk-623) 自带的 CUDA Toolkit、cuDNN 和 TensorRT，无需单独下载 CUDA。
+按 [Humble 安装说明](https://github.com/ros2/ros2_documentation/blob/humble/source/Installation/Ubuntu-Install-Debs.rst)先更新 `systemd` 和 `udev`。CUDA、cuDNN 和 TensorRT 由 [JetPack 6.2.3](https://developer.nvidia.com/embedded/jetpack-sdk-623) 的 NVIDIA 软件源提供。
 
 ### 1.5 克隆 FrontArcFly
 
 ```bash
-sudo apt install -y git wget ca-certificates
 cd ~
 git clone https://github.com/steamtailfish/FrontArcFly.git
 ```
@@ -93,7 +96,7 @@ sudo sed -i '/name="fcu_url"/s|default="[^"]*"|default="/dev/ttyACM0:921600"|' \
 ### 2.3 安装 RealSense D455 驱动并配置 USB 权限
 
 ```bash
-sudo apt install -y ros-humble-librealsense2 ros-humble-realsense2-camera
+sudo apt install -y usbutils ros-humble-librealsense2 ros-humble-realsense2-camera
 sudo usermod -aG video "$USER"
 echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b5c", GROUP="video", MODE="0660"' | \
   sudo tee /etc/udev/rules.d/99-frontarc-d455.rules
@@ -103,7 +106,7 @@ echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b5c", GROUP="
 
 ```bash
 sudo apt install -y build-essential cmake python3-colcon-common-extensions \
-  ros-humble-ament-cmake ros-humble-ros2launch \
+  ros-humble-ament-cmake ros-humble-ros-core ros-humble-ros2launch \
   ros-humble-rviz2 ros-humble-rviz-default-plugins ros-humble-visualization-msgs ros-humble-tf2-ros-py \
   python3-numpy python3-scipy python3-opencv python3-yaml
 sudo reboot
@@ -128,18 +131,15 @@ conda create -n frontarc python=3.10
 
 ## 3. 🧠 编译 FrontArcFly 并生成 TensorRT 引擎
 
-按实际安装位置填写 [orin_nx.yaml](../src/front_arc_fly/config/orin_nx.yaml) 中的相机俯角和偏移，再编译。
+在 [orin_nx.yaml](../src/front_arc_fly/config/orin_nx.yaml) 填写相机俯角（向下为正，单位为度）和光心偏移（前、左、上，单位为米），然后执行。
 
 ```bash
 cd ~/FrontArcFly
-source /opt/ros/humble/setup.bash
-colcon build --base-paths src --packages-select front_arc_fly --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
-bash scripts/setup_bashrc.sh
-bash scripts/build_engine.sh
+bash scripts/deploy_jetson.sh
 ```
 
-[配置脚本](../scripts/setup_bashrc.sh) 会先加载 ROS 2 和 JetPack 库，通过后写入 `~/.bashrc`。新终端自动激活 `frontarc`，加载 Humble、FrontArcFly 和 CUDA 12.6，ROS 域为本机 `42`。
+[部署脚本](../scripts/deploy_jetson.sh) 用系统 Python 编译，再用 Conda Python 3.10 加载实飞依赖、生成 TensorRT 引擎并跑参考样本。出现 `TensorRT self-test PASS` 和 `Configured FrontArcFly` 后，新开的 Bash 终端自动激活 `frontarc`，加载 Humble、FrontArcFly 和 CUDA 12.6，ROS 域为本机 `42`。
 
-实飞节点用 Conda Python 3.10，编译和 `ros2` 命令用系统 Python。`frontarc` 直接读取系统的 OpenCV、NumPy、SciPy 和 JetPack TensorRT，无需在 Conda 中重复安装。
+实飞节点沿用 Ubuntu 的 OpenCV、NumPy、SciPy 和 JetPack 的 TensorRT，无需在 Conda 中重复安装。
 
 新开终端继续[无桨联调](checks.md)。

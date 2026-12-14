@@ -31,12 +31,22 @@ class Feedback:
         self.connected = self.armed = False
         self.landed = UNKNOWN
         self.fault = ''
+        self.initial_error = ''
         self.still_since = None
         self.ground_since = None
+
+    def invalid_motion(self, reason):
+        # The first LOCAL_POSITION_NED can arrive before MAVROS has an attitude.
+        # Do not start the stationary interval until we have a valid pose.
+        if self.pose is None and not self.armed and self.mode in ('', 'POSCTL'):
+            self.initial_error = reason
+            return
+        self.fault = reason
 
     def motion(self, pose, now):
         if now <= self.odom_at:
             return
+        self.initial_error = ''
         if self.pose is not None and (now - self.odom_at > 0.2 or
                 np.linalg.norm(pose.position - self.pose.position) > 0.4 or
                 abs(wrap_to_pi(pose.yaw - self.pose.yaw)) > 0.45):
@@ -63,7 +73,7 @@ class Feedback:
         if self.fault:
             raise ValueError(self.fault)
         if self.pose is None or now - self.odom_at > 0.20:
-            raise ValueError('stale odometry')
+            raise ValueError(self.initial_error or 'stale odometry')
         if not self.connected or now - min(self.landed_at, self.state_at) > 2.5:
             raise ValueError('stale or disconnected MAVROS')
         if self.landed not in (GROUND, AIR, ASCENDING, DESCENDING):
@@ -138,6 +148,9 @@ class Relay:
         if self.stage == 'STOP':
             return
         if self.stage == 'WAIT':
+            if f.fault:
+                self.stop(f.fault)
+                return
             try:
                 f.check(now, offboard=False)
             except ValueError as exc:

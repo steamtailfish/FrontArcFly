@@ -6,7 +6,7 @@
 
 ## 可选 · 不接飞控和相机测试 Jetson
 
-预览测试在本机 ROS 域 93 模拟深度、相机内参、里程计和 RViz 给点，检查点云、轨迹及断流保护。
+预览测试在本机 ROS 域 93 加载已安装的配置，用模拟的 848×480 深度图、内参、里程计和 RViz 给点检查点云、目标高度、轨迹和断流保护。测试使用零俯角和零偏移。
 
 ```bash
 cd ~/FrontArcFly
@@ -142,7 +142,7 @@ ros2 service type /mavros/cmd/command
 
 | 现象 | 排查步骤 |
 | --- | --- |
-| `colcon` 扫描到 catkin 或仿真包 | 回到 `~/FrontArcFly`，按[编译步骤](setup.md#step-3)限定 `--base-paths src`，不要加载旧工作空间 |
+| `colcon` 扫描到 catkin 或仿真包 | 回到 `~/FrontArcFly`，执行 `bash scripts/deploy_jetson.sh`。脚本只编译 `src` 下的 `front_arc_fly` |
 | MAVROS 报 geoid 缺失 | 执行 `sudo geographiclib-get-geoids egm96-5`，若下载失败，确认 Jetson 能访问 SourceForge。文件应位于 `/usr/share/GeographicLib/geoids/egm96-5.pgm` |
 | D455 没图或话题名不同 | 检查 USB 3 与设备权限。用 `ros2 launch realsense2_camera rs_launch.py --show-args` 和 `ros2 topic list -t` 核实版本及命名空间。若驱动缺少 udev 规则，按 [RealSense Jetson 安装说明](https://github.com/realsenseai/librealsense/blob/master/doc/installation_jetson.md) 排查。改动 `depth_topic` 时同步调整 `camera_info_topic` 和 RViz 深度图话题，重新编译 |
 | `depth=stale` 或 `check camera/odom stamps` | 比对两路 header 时间、MAVROS TIMESYNC、系统时钟和话题频率。查看 `tegrastats`，先解决延迟和丢帧 |
@@ -157,7 +157,7 @@ ros2 service type /mavros/cmd/command
 | 旧部署步骤 | FrontArcFly 的做法 |
 | --- | --- |
 | CUDA、cuDNN、NVIDIA 源 | 使用 JetPack 6.2.3 的软件源和软件包。跳过 R35.6 源、CUDA 11.4 和旧环境变量 |
-| ROS 与编译 | 使用 Humble、colcon 和 `install/setup.bash`。跳过 Noetic、catkin 和 `devel/setup.bash` |
+| ROS 与编译 | 使用 Humble、colcon 和 `install/local_setup.bash`。跳过 Noetic、catkin 和 `devel/setup.bash` |
 | OpenCV、Eigen、Ceres、glog | 使用软件包提供的 OpenCV。跳过旧版源码编译、卸载系统库和修改 `cv_bridge` |
 | D455 | 保留深度驱动、USB 权限和相机安装角检查。权限规则匹配 [D455](https://github.com/realsenseai/librealsense/blob/v2.59.2/src/ds/d400/d400-private.h#L37) 的 `8086:0b5c`，重启后生效。跳过旧定位程序的双目与 IMU 标定、建图和调参 |
 | MAVROS | 保留 `mavros`、`mavros_msgs` 和 [EGM96 高程数据](https://github.com/mavlink/mavros/blob/2.17.0/mavros/src/lib/uas_data.cpp#L51-L66)。当前接口由核心插件提供，无需 `mavros_extras` 和额外的重力场、磁场数据 |

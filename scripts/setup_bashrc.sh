@@ -7,42 +7,18 @@ cd "$workspace"
 conda_bin="${CONDA_EXE:-$HOME/anaconda3/bin/conda}"
 if [[ ! -x "$conda_bin" ]]; then conda_bin="$(command -v conda)"; fi
 conda_sh="$("$conda_bin" info --base)/etc/profile.d/conda.sh"
-source "$conda_sh"
-conda activate frontarc
-export PYTHONNOUSERSITE=1
-python3 - <<'PY'
-from pathlib import Path
-import sys
-import sysconfig
-sys.path.insert(0, 'src/front_arc_fly')
-from frontarc.runtime import require_conda
-require_conda()
-site = Path(sysconfig.get_path('purelib'))
-if not site.resolve().is_relative_to(Path(sys.prefix).resolve()):
-    raise SystemExit('Unexpected Conda site-packages directory')
-# JetPack TensorRT and Ubuntu's cv2, NumPy, SciPy and ROS dependencies.
-(site / 'frontarc_jetson.pth').write_text('/usr/lib/python3.10/dist-packages\n/usr/lib/python3/dist-packages\n')
-PY
 
-# Check native imports in a fresh process before changing the shell startup file.
-source /opt/ros/humble/setup.bash
-source "$workspace/install/local_setup.bash"
-python3 scripts/check_jetson.py
-
-python3 - "$workspace" "$conda_sh" <<'PY'
-from pathlib import Path
-import shlex
-import sys
-rc = Path.home() / '.bashrc'
-start, end = '# >>> FrontArcFly >>>', '# <<< FrontArcFly <<<'
-original = rc.read_text() if rc.exists() else ''
-block = f"""{start}
-export FRONTARC_WS={shlex.quote(sys.argv[1])}
-source {shlex.quote(sys.argv[2])}
+# Exercise exactly the same shell block we will install, including the CUDA loader paths.
+block="$(mktemp)"
+trap 'rm -f "$block"' EXIT
+{
+    echo '# >>> FrontArcFly >>>'
+    printf 'export FRONTARC_WS=%q\nsource %q\n' "$workspace" "$conda_sh"
+    cat <<'ENV'
 conda activate frontarc
 export PYTHONNOUSERSITE=1
 export CUDA_HOME=/usr/local/cuda-12.6
-""" + r'''case ":$PATH:" in
+case ":$PATH:" in
   *":$CUDA_HOME/bin:"*) ;;
   *) export PATH="$CUDA_HOME/bin:$PATH" ;;
 esac
@@ -56,7 +32,38 @@ if [[ -r "$FRONTARC_WS/install/local_setup.bash" ]]; then
 fi
 export ROS_LOCALHOST_ONLY=1
 export ROS_DOMAIN_ID=42
-''' + end
+# <<< FrontArcFly <<<
+ENV
+} > "$block"
+source "$block"
+
+python3 - <<'PY'
+from pathlib import Path
+import sys
+import sysconfig
+sys.path.insert(0, 'src/front_arc_fly')
+from frontarc.runtime import require_conda
+require_conda()
+site = Path(sysconfig.get_path('purelib'))
+if not site.resolve().is_relative_to(Path(sys.prefix).resolve()):
+    raise SystemExit('Unexpected Conda site-packages directory')
+# Prefer Jammy cv2 (same ABI as the ROS binaries) over NVIDIA's second cv2 module.
+# The versioned directory also contains JetPack's TensorRT bindings.
+(site / 'frontarc_jetson.pth').write_text('/usr/lib/python3/dist-packages\n/usr/lib/python3.10/dist-packages\n')
+PY
+
+python3 scripts/check_jetson.py
+if [[ "${1:-}" == --build-engine ]]; then
+  bash scripts/build_engine.sh
+fi
+
+python3 - "$block" <<'PY'
+from pathlib import Path
+import sys
+rc = Path.home() / '.bashrc'
+start, end = '# >>> FrontArcFly >>>', '# <<< FrontArcFly <<<'
+original = rc.read_text() if rc.exists() else ''
+block = Path(sys.argv[1]).read_text().rstrip('\n')
 if start in original or end in original:
     if original.count(start) != 1 or original.count(end) != 1 or original.index(start) > original.index(end):
         raise SystemExit('Conflicting FrontArcFly blocks in ~/.bashrc')

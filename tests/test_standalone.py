@@ -153,6 +153,27 @@ class Standalone(unittest.TestCase):
                 np.testing.assert_allclose(target.position, self.f.pose.position)
                 np.testing.assert_array_equal(target.velocity, 0.)
 
+    def test_startup_waits_for_valid_attitude_and_full_stationary_interval(self):
+        self.f = Feedback()
+        self.f.mode, self.f.connected = 'POSCTL', True
+        self.f.invalid_motion('Invalid odometry')
+        self.assertIsNone(self.r.tick(self.f, self.t))
+        self.assertEqual((self.r.stage, self.r.reason), ('WAIT', 'Invalid odometry'))
+        for _ in range(45):
+            self.update()
+            self.assertIsNone(self.r.tick(self.f, self.t))
+        self.prepare()
+
+    def test_invalid_pose_after_startup_still_latches(self):
+        self.f.invalid_motion('Invalid odometry')
+        self.update()
+        self.assertIsNone(self.r.tick(self.f, self.t))
+        self.assertEqual((self.r.stage, self.r.reason), ('STOP', 'Invalid odometry'))
+        for _ in range(160):
+            self.update()
+            self.assertIsNone(self.r.tick(self.f, self.t))
+        self.assertEqual(self.r.stage, 'STOP')
+
     def test_ground_odom_jump_still_latches_stop(self):
         for _ in range(160):
             self.update()

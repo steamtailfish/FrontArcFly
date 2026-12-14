@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Jetson-only end-to-end smoke test. No MAVROS, no setpoint publisher, isolated ROS domain."""
 import os
+from pathlib import Path
 import signal
 import subprocess
 from time import monotonic
 
 import numpy as np
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from mavros_msgs.msg import PositionTarget
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry
@@ -14,6 +16,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image, PointCloud2
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
+from visualization_msgs.msg import Marker, MarkerArray
 
 
 def run(node, processes):
@@ -21,7 +24,12 @@ def run(node, processes):
     depth = node.create_publisher(Image, '/bench/depth', 1)
     calibration = node.create_publisher(CameraInfo, '/bench/info', 1)
     goals = node.create_publisher(PoseStamped, '/goal_pose', 1)
-    clouds, paths = [], []
+    clouds, paths, targets = [], [], []
+    def collect_targets(msg):
+        targets.extend(m.pose.position for m in msg.markers if m.type == Marker.SPHERE
+                       and m.action == Marker.ADD and m.header.frame_id == 'map')
+
+    node.create_subscription(MarkerArray, '/frontarc/markers', collect_targets, 1)
     node.create_subscription(PointCloud2, '/frontarc/depth_points', clouds.append, qos_profile_sensor_data)
     node.create_subscription(PointCloud2, '/frontarc/best_traj_visual', paths.append, 1)
     start = node.create_client(Trigger, '/frontarc/start')
@@ -34,14 +42,14 @@ def run(node, processes):
     state.pose.pose.position.x = 8.0
     state.pose.pose.position.z = 1.0
     image = Image()
-    image.width, image.height, image.step = 160, 96, 320
+    image.width, image.height, image.step = 848, 480, 1696
     image.header.frame_id = 'camera_depth_optical_frame'
     info = CameraInfo()
     info.header = image.header
     info.width, info.height = image.width, image.height
-    info.p = [80., 0., 80., 0., 0., 80., 48., 0., 0., 0., 1., 0.]
+    info.p = [424., 0., 424., 0., 0., 424., 240., 0., 0., 0., 1., 0.]
     image.encoding = '16UC1'
-    image.data = np.full((96, 160), 8000, dtype='<u2').tobytes()
+    image.data = np.full((image.height, image.width), 8000, dtype='<u2').tobytes()
     sensors = {'odom': True, 'depth': True}
 
     def send():
@@ -81,7 +89,8 @@ def run(node, processes):
     goal.header.stamp = node.get_clock().now().to_msg()
     goal.pose.position.x, goal.pose.orientation.w = 9.5, 1.
     goals.publish(goal)
-    wait(lambda: paths and commands[-1].velocity.x > 0.01, 'RViz goal and trajectory', 12)
+    wait(lambda: paths and targets and commands[-1].velocity.x > 0.01, 'RViz goal and trajectory', 12)
+    np.testing.assert_allclose([targets[-1].x, targets[-1].y, targets[-1].z], [9.5, 0., 1.])
     assert paths[-1].header.frame_id == 'map' and paths[-1].width == 64
     assert commands[-1].type_mask == (64 | 128 | 256 | 2048)  # ignore AX, AY, AZ, yaw rate
     sensors['depth'] = False
@@ -94,6 +103,7 @@ def run(node, processes):
 
 if __name__ == '__main__':
     os.environ.update(ROS_LOCALHOST_ONLY='1', ROS_DOMAIN_ID='93')
+    config = Path(get_package_share_directory('front_arc_fly')) / 'config/orin_nx.yaml'
     rclpy.init()
     node = rclpy.create_node('frontarc_bench')
     if node.count_publishers('/frontarc/status') or node.count_subscribers('/goal_pose'):
@@ -101,9 +111,11 @@ if __name__ == '__main__':
     processes = []
     try:
         for name, extra in [('frontarc_node.py', ['-p', 'live:=false']),
-                            ('frontarc_view.py', ['-p', 'camera_info_topic:=/bench/info'])]:
+                            ('frontarc_view.py', ['-p', 'camera_info_topic:=/bench/info',
+                                                  '-p', 'camera_offset_flu:=[0.0,0.0,0.0]'])]:
             processes.append(subprocess.Popen(
-                ['ros2', 'run', 'front_arc_fly', name, '--ros-args', '-p', 'odom_topic:=/bench/odom',
+                ['ros2', 'run', 'front_arc_fly', name, '--ros-args', '--params-file', str(config),
+                 '-p', 'pitch_angle_deg:=0.0', '-p', 'odom_topic:=/bench/odom',
                  '-p', 'depth_topic:=/bench/depth', *extra], start_new_session=True))
         run(node, processes)
     finally:
