@@ -1,0 +1,12 @@
+**
+!src/
+!src/**
+!scripts/
+!scripts/**
+!tests/
+!tests/**
+**/__pycache__/
+**/*.pyc
+**/*.engine
+**/*.plan
+**/.DS_Store

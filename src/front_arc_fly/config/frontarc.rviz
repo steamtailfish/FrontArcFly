@@ -56,8 +56,8 @@ Visualization Manager:
       Color Transformer: FlatColor
       Color: 255; 60; 40
       Selectable: false
-      Decay Time: 0.3
-    - Class: rviz_default_plugins/Image
+      Decay Time: 0.15
+    - Class: front_arc_fly/DepthImage
       Name: D455 depth
       Enabled: true
       Topic:

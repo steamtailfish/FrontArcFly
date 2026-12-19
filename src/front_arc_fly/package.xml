@@ -26,7 +26,9 @@
   <exec_depend>ros2service</exec_depend>
   <exec_depend>ros2topic</exec_depend>
   <exec_depend>rviz2</exec_depend>
-  <exec_depend>rviz_default_plugins</exec_depend>
+  <depend>pluginlib</depend>
+  <depend>rviz_common</depend>
+  <depend>rviz_default_plugins</depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>

@@ -62,9 +62,9 @@ def flight_markers(ctrl, stamp, ready):
     arrow = marker(0, Marker.ARROW, pose.position, (0.35, 0.09, 0.09), (0.0, 1.0, 1.0))
     arrow.pose.orientation.z = float(np.sin(pose.yaw / 2))
     arrow.pose.orientation.w = float(np.cos(pose.yaw / 2))
-    label = marker(1, Marker.TEXT_VIEW_FACING, pose.position + [0., -0.25, 0.15],
-                   (0., 0., 0.14), (1., 1., 1.) if ready else (1., 0.4, 0.1))
-    label.text = f"{ctrl.stage}  depth={'ok' if ready else 'unavailable'}"
+    label = marker(1, Marker.TEXT_VIEW_FACING, pose.position + [0., -0.50, 0.15],
+                   (0., 0., 0.20), (1., 1., 1.) if ready else (1., 0.4, 0.1))
+    label.text = f"{ctrl.stage}\ndepth={'ok' if ready else 'unavailable'}"
     target = marker(2, Marker.SPHERE, ctrl.goal if ctrl.goal is not None else pose.position,
                     (0.18, 0.18, 0.18), (1., 0.85, 0.0))
     if ctrl.goal is None:

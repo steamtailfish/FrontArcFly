@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="docs/setup.md">⚡ 首次部署</a> ·
+  <a href="docs/checks.md#docker">🐳 Docker 测试</a> ·
   <a href="docs/checks.md">🔧 无桨联调与排障</a> ·
   <a href="#flight">🛩️ 飞行操作</a> ·
   <a href="#reboot">🔄 重启飞控</a>
@@ -37,7 +38,7 @@ ros2 launch front_arc_fly bringup.launch.xml
 **终端 2** 查看 PX4 融合位置，后续也在这里运行起飞和降落命令。
 
 ```bash
-ros2 topic echo /mavros/local_position/odom --field pose.pose.position --qos-reliability best_effort
+ros2 topic echo /mavros/local_position/odom nav_msgs/msg/Odometry --field pose.pose.position --qos-reliability best_effort
 ```
 
 仅在拆桨、未解锁时拿起机体检查定位。放平后确认位置稳定，按 `Ctrl+C` 结束终端 2 的监听。位置跳变或方向异常时暂停飞行。
@@ -66,8 +67,8 @@ ros2 run front_arc_fly takeoff.py --arm
 ros2 launch front_arc_fly orin.launch.py live:=true
 ```
 
-1. 确认深度图和点云正常，青色箭头与机头同向，旁边显示 `HOLD  depth=ok`。网格每格 0.5 米。
-2. 确认前方净空，点击 **2D Goal Pose** 或按 **G**。在机头前方的目标位置按下左键，拖出箭头后松开。**松开即发送**。
+1. 确认深度图和点云正常，青色箭头与机头同向，旁边显示 `HOLD` 和 `depth=ok`。网格每格 0.5 米。
+2. 确认前方净空，点击工具栏的 **2D Goal Pose**。在机头前方的目标位置按下左键，拖出箭头后松开。**松开即发送**。
 3. 黄色球是已接受的目标，红色点列是当前规划轨迹。等回到 `HOLD`、机体稳定后再点下一处。
 
 **每次给点的默认目标高度都是起飞点上方 1 米**。RViz 只指定 `map` 中的 X、Y，拖动方向不指定最终航向。飞行途中允许在目标高度 ±0.45 米内规划升降。目标距离须大于 0.30 米，水平范围为接管点周围 3 米。

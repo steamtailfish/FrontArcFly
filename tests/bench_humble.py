@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Jetson-only end-to-end smoke test. No MAVROS, no setpoint publisher, isolated ROS domain."""
+"""End-to-end preview test. No MAVROS, no setpoint publisher, isolated ROS domain."""
 import os
 from pathlib import Path
 import signal
 import subprocess
 from time import monotonic
+from unittest.mock import patch
 
 import numpy as np
 import rclpy
@@ -98,25 +99,31 @@ def run(node, processes):
          commands[-1].velocity.x == 0, 'depth watchdog')
     sensors['odom'] = False
     wait(lambda: statuses[-1].startswith('IDLE'), 'odometry watchdog')
-    print('PASS: TensorRT, ROS sensors, preview, RViz goal and clouds, camera and odometry watchdogs')
+    print('PASS: ROS sensors, preview, RViz goal and clouds, camera and odometry watchdogs')
 
 
-if __name__ == '__main__':
+def main(planner=('ros2', 'run', 'front_arc_fly', 'frontarc_node.py')):
     os.environ.update(ROS_LOCALHOST_ONLY='1', ROS_DOMAIN_ID='93')
-    config = Path(get_package_share_directory('front_arc_fly')) / 'config/orin_nx.yaml'
-    rclpy.init()
-    node = rclpy.create_node('frontarc_bench')
+    config = Path(get_package_share_directory('front_arc_fly')) / 'config'
+    # Give only the simulated camera the same transport profile as the D455 driver.
+    with patch.dict(os.environ, FASTRTPS_DEFAULT_PROFILES_FILE=str(config / 'depth_fastdds.xml')):
+        rclpy.init()
+        node = rclpy.create_node('frontarc_bench')
     if node.count_publishers('/frontarc/status') or node.count_subscribers('/goal_pose'):
         raise SystemExit('Domain 93 is already in use')
     processes = []
     try:
-        for name, extra in [('frontarc_node.py', ['-p', 'live:=false']),
-                            ('frontarc_view.py', ['-p', 'camera_info_topic:=/bench/info',
-                                                  '-p', 'camera_offset_flu:=[0.0,0.0,0.0]'])]:
-            processes.append(subprocess.Popen(
-                ['ros2', 'run', 'front_arc_fly', name, '--ros-args', '--params-file', str(config),
-                 '-p', 'pitch_angle_deg:=0.0', '-p', 'odom_topic:=/bench/odom',
-                 '-p', 'depth_topic:=/bench/depth', *extra], start_new_session=True))
+        view = ('ros2', 'run', 'front_arc_fly', 'frontarc_view.py')
+        common = ('pitch_angle_deg:=0.0', 'odom_topic:=/bench/odom', 'depth_topic:=/bench/depth')
+        # In Humble, an unscoped -p can lose to a node-specific section in the YAML.
+        for command, name, extra in [
+            (planner, 'frontarc', ('live:=false',)),
+            (view, 'frontarc_view', ('camera_info_topic:=/bench/info', 'camera_offset_flu:=[0.0,0.0,0.0]')),
+        ]:
+            args = [*command, '--ros-args', '--params-file', str(config / 'orin_nx.yaml')]
+            for parameter in (*common, *extra):
+                args.extend(['-p', f'{name}:{parameter}'])
+            processes.append(subprocess.Popen(args, start_new_session=True))
         run(node, processes)
     finally:
         for process in processes:
@@ -125,4 +132,8 @@ if __name__ == '__main__':
         for process in processes:
             process.wait(timeout=10)
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

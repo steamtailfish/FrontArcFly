@@ -1,0 +1,5 @@
+<library path="frontarc_depth_display">
+  <class name="front_arc_fly/DepthImage" type="frontarc::DepthImage" base_class_type="rviz_common::Display">
+    <description>FrontArc D455 depth image for RViz2 Humble.</description>
+  </class>
+</library>

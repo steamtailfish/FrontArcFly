@@ -338,6 +338,7 @@ class Standalone(unittest.TestCase):
         self.assertEqual(len(includes), 2)
         self.assertEqual(includes['$(find-pkg-share mavros)/launch/px4.launch']['fcu_url'],
                          '/dev/ttyACM0:921600')
+        self.assertEqual(includes['$(find-pkg-share mavros)/launch/px4.launch']['namespace'], '/mavros')
         camera = includes['$(find-pkg-share realsense2_camera)/launch/rs_launch.py']
         self.assertEqual(camera['depth_module.depth_profile'], '848x480x30')
         self.assertEqual(camera['enable_depth'], 'true')
@@ -345,6 +346,24 @@ class Standalone(unittest.TestCase):
             self.assertEqual(camera[key], 'false')
         self.assertEqual('/{camera_namespace}/{camera_name}/depth/image_rect_raw'.format(**camera),
                          '/camera/camera/depth/image_rect_raw')
+
+    def test_fastdds_profile_is_scoped_to_the_camera_writer(self):
+        root = ET.parse(PACKAGE / 'launch/bringup.launch.xml').getroot()
+        groups = [g for g in root.findall('group') if g.find('set_env') is not None]
+        self.assertEqual(len(groups), 1)
+        group = groups[0]
+        self.assertEqual(group.get('scoped'), 'true')
+        self.assertIn('realsense2_camera', group.find('include').get('file'))
+        env = group.find('set_env')
+        self.assertEqual(env.get('name'), 'FASTRTPS_DEFAULT_PROFILES_FILE')
+        self.assertEqual(env.get('value'), '$(find-pkg-share front_arc_fly)/config/depth_fastdds.xml')
+        profile = ET.parse(PACKAGE / 'config/depth_fastdds.xml').getroot()
+        desc = profile.find('.//{*}transport_descriptor')
+        self.assertEqual(desc.findtext('{*}type'), 'SHM')
+        self.assertGreaterEqual(int(desc.findtext('{*}segment_size')), 4 * 848 * 480 * 2)
+        participant = profile.find("{*}participant[@is_default_profile='true']")
+        self.assertEqual(participant.findtext('.//{*}userTransports/{*}transport_id'),
+                         desc.findtext('{*}transport_id'))
 
     def test_separate_entry_points(self):
         for name in ('goal.py', 'takeoff.py', 'land.py', 'setpoint_bridge.py', 'frontarc_node.py',

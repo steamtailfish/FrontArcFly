@@ -86,10 +86,12 @@ sudo geographiclib-get-geoids egm96-5
 sudo usermod -aG dialout "$USER"
 ```
 
-联合启动已指定 `/dev/ttyACM0:921600`。以下命令让单独启动的 [MAVROS](https://github.com/mavlink/mavros/blob/2.17.0/mavros/launch/px4.launch) 也使用相同默认值。
+联合启动已指定 `/dev/ttyACM0:921600` 和 `/mavros` 命名空间。以下命令让单独启动的 [MAVROS](https://github.com/mavlink/mavros/blob/2.17.0/mavros/launch/px4.launch) 使用相同设置。
 
 ```bash
-sudo sed -i '/name="fcu_url"/s|default="[^"]*"|default="/dev/ttyACM0:921600"|' \
+sudo sed -i \
+  -e '/name="fcu_url"/s|default="[^"]*"|default="/dev/ttyACM0:921600"|' \
+  -e '/name="namespace"/s|default="[^"]*"|default="/mavros"|' \
   /opt/ros/humble/share/mavros/launch/px4.launch
 ```
 
@@ -124,7 +126,7 @@ bash Anaconda3-2025.12-2-Linux-aarch64.sh
 
 ```bash
 source ~/anaconda3/etc/profile.d/conda.sh
-conda create -n frontarc python=3.10
+conda create -n frontarc python=3.10 "setuptools<80"
 ```
 
 <a id="step-3"></a>
@@ -140,6 +142,6 @@ bash scripts/deploy_jetson.sh
 
 [部署脚本](../scripts/deploy_jetson.sh) 用系统 Python 编译，再用 Conda Python 3.10 加载实飞依赖、生成 TensorRT 引擎并跑参考样本。出现 `TensorRT self-test PASS` 和 `Configured FrontArcFly` 后，新开的 Bash 终端自动激活 `frontarc`，加载 Humble、FrontArcFly 和 CUDA 12.6，ROS 域为本机 `42`。
 
-实飞节点沿用 Ubuntu 的 OpenCV、NumPy、SciPy 和 JetPack 的 TensorRT，无需在 Conda 中重复安装。
+实飞节点沿用 Ubuntu 的 OpenCV、NumPy、SciPy 和 JetPack 的 TensorRT，无需在 Conda 中重复安装。`setuptools<80` 与 Humble 的 `colcon-core` 兼容。
 
 新开终端继续[无桨联调](checks.md)。

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <!-- One 848 x 480 Z16 frame is 814080 bytes before DDS headers.
+       Give the camera writer room for several frames and keep localhost discovery. -->
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>frontarc_depth_shm</transport_id>
+      <type>SHM</type>
+      <segment_size>8388608</segment_size>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="frontarc_camera" is_default_profile="true">
+    <rtps>
+      <userTransports>
+        <transport_id>frontarc_depth_shm</transport_id>
+      </userTransports>
+    </rtps>
+  </participant>
+</profiles>

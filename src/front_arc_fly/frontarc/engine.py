@@ -15,6 +15,8 @@ def cuda_runtime():
 
 
 class Engine:
+    backend = 'TensorRT'
+
     def __init__(self, path, reference):
         import tensorrt as trt
         self.cuda = cuda_runtime()

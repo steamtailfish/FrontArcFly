@@ -5,10 +5,12 @@
   <group scoped="true" forwarding="false">
     <include file="$(find-pkg-share mavros)/launch/px4.launch">
       <arg name="fcu_url" value="/dev/ttyACM0:921600" />
+      <arg name="namespace" value="/mavros" />
     </include>
   </group>
 
   <group scoped="true" forwarding="false">
+    <set_env name="FASTRTPS_DEFAULT_PROFILES_FILE" value="$(find-pkg-share front_arc_fly)/config/depth_fastdds.xml" />
     <include file="$(find-pkg-share realsense2_camera)/launch/rs_launch.py">
       <arg name="camera_namespace" value="camera" />
       <arg name="camera_name" value="camera" />

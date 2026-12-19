@@ -89,7 +89,9 @@ class View(unittest.TestCase):
         self.assertEqual(path['Color Transformer'], 'FlatColor')
         self.assertEqual(path['Topic']['Reliability Policy'], 'Reliable')
         self.assertIn('/frontarc/markers', displays)
-        self.assertIn('/camera/camera/depth/image_rect_raw', displays)
+        image = displays['/camera/camera/depth/image_rect_raw']
+        self.assertEqual(image['Class'], 'front_arc_fly/DepthImage')
+        self.assertEqual(image['Topic']['Reliability Policy'], 'Best Effort')
 
 
 if __name__ == '__main__':

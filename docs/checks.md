@@ -33,14 +33,14 @@ ls -l /dev/serial/by-id/ /dev/ttyACM*
 lsusb -t
 ```
 
-[联合启动文件](../src/front_arc_fly/launch/bringup.launch.xml) 使用 `/dev/ttyACM0:921600`。若设备编号变化，在文件中把 `fcu_url` 改成对应飞控的 `/dev/serial/by-id/…:921600` 后重新编译。
+[联合启动文件](../src/front_arc_fly/launch/bringup.launch.xml) 使用 `/dev/ttyACM0:921600` 和 `/mavros` 命名空间。若设备编号变化，在文件中把 `fcu_url` 改成对应飞控的 `/dev/serial/by-id/…:921600` 后重新编译。
 
 ### 1.2 🧭 终端 2 · 确认方向、频率与深度
 
 **拆桨、未解锁**，先连续查看 PX4 融合的位置。轻轻拿起机体，分别沿各轴平移、抬高、放回原处，观察方向、尺度、延迟和静止漂移。完成后放平静置，按 `Ctrl+C` 结束监听。
 
 ```bash
-ros2 topic echo /mavros/local_position/odom --field pose.pose.position --qos-reliability best_effort
+ros2 topic echo /mavros/local_position/odom nav_msgs/msg/Odometry --field pose.pose.position --qos-reliability best_effort
 ```
 
 再检查状态与完整消息。
@@ -96,7 +96,7 @@ ros2 launch front_arc_fly orin.launch.py
 回到终端 2，先看状态。期望 `TensorRT self-test PASS`、`IDLE`、`depth=ok`，输出为 `/frontarc/preview`。以下两条检查命令中的持续监听可用 `Ctrl+C` 结束。
 
 ```bash
-ros2 topic echo /frontarc/status
+ros2 topic echo /frontarc/status std_msgs/msg/String
 ros2 topic info /mavros/setpoint_raw/local -v
 ```
 
@@ -110,7 +110,7 @@ ros2 topic echo /frontarc/status
 
 无桨预览没有起飞过程，给点高度沿用启动预览时的高度。实飞时转发程序在解锁前记录起飞点，连续给点始终使用 `起飞点 Z + 1.0 m`，不随上次到达高度变化。
 
-**✅ 验证**　`start` 返回 `HOLD` 后，在 RViz2 中按 **G**，在青色箭头前方约两格处按下左键、拖动并松开。应看到黄色目标和红色轨迹，状态切换到 `PLAN` 或 `TRACK`，预览参考沿相应方向变化。拆桨静放时无人机不会跟随，超过跟踪误差后回到 `IDLE` 属于预期。恢复输入不会自动继续旧目标。
+**✅ 验证**　`start` 返回 `HOLD` 后，点击 RViz2 工具栏的 **2D Goal Pose**，在青色箭头前方约两格处按下左键、拖动并松开。应看到黄色目标和红色轨迹，状态切换到 `PLAN` 或 `TRACK`，预览参考沿相应方向变化。拆桨静放时无人机不会跟随，超过跟踪误差后回到 `IDLE` 属于预期。恢复输入不会自动继续旧目标。
 
 - 用 `ros2 topic hz /frontarc/preview` 测量输出，目标频率 50 Hz。另开终端执行 `ros2 topic echo /frontarc/preview`，核对 ENU 位置、速度和偏航。
 - 在预览期间结束终端 1 的联合启动，确认规划器回到 `IDLE`、停止输出。单独的深度断流测试见 `tests/bench_humble.py`。
@@ -145,7 +145,7 @@ ros2 service type /mavros/cmd/command
 | `colcon` 扫描到 catkin 或仿真包 | 回到 `~/FrontArcFly`，执行 `bash scripts/deploy_jetson.sh`。脚本只编译 `src` 下的 `front_arc_fly` |
 | MAVROS 报 geoid 缺失 | 执行 `sudo geographiclib-get-geoids egm96-5`，若下载失败，确认 Jetson 能访问 SourceForge。文件应位于 `/usr/share/GeographicLib/geoids/egm96-5.pgm` |
 | D455 没图或话题名不同 | 检查 USB 3 与设备权限。用 `ros2 launch realsense2_camera rs_launch.py --show-args` 和 `ros2 topic list -t` 核实版本及命名空间。若驱动缺少 udev 规则，按 [RealSense Jetson 安装说明](https://github.com/realsenseai/librealsense/blob/master/doc/installation_jetson.md) 排查。改动 `depth_topic` 时同步调整 `camera_info_topic` 和 RViz 深度图话题，重新编译 |
-| `depth=stale` 或 `check camera/odom stamps` | 比对两路 header 时间、MAVROS TIMESYNC、系统时钟和话题频率。查看 `tegrastats`，先解决延迟和丢帧 |
+| `depth=stale` 或 `check camera/odom stamps` | 比对两路 header 时间、MAVROS TIMESYNC、系统时钟和话题频率。联合启动为相机加载 [8 MiB 的 Fast DDS 共享内存配置](../src/front_arc_fly/config/depth_fastdds.xml)，避免大帧在[较小的共享内存段](https://fast-dds.docs.eprosima.com/en/v2.6.11/fastdds/transport/shared_memory/shared_memory.html)中被覆盖 |
 | `start` 被拒绝 | `/frontarc/start` 仅供预览。实控按 [README](../README.md) 分别启动。检查 `/mavros/extended_state`、`/mavros/state`、`/frontarc/status` 和实控话题订阅者。若收不到着陆状态，检查 Jetson 上的 MAVROS 日志、连接和话题频率，保持预览模式 |
 | 有深度图但没有点云 | 确认 `frontarc_view.py` 正常运行，深度图与内参的尺寸和 `frame_id` 相同，时间戳与里程计匹配。点云订阅使用 `Best Effort` |
 | Conda 环境报导入错误 | 在干净的 `frontarc` Python 3.10 环境重跑 `bash scripts/setup_bashrc.sh`。[Humble 二进制包](https://docs.ros.org/en/humble/How-To-Guides/Using-Python-Packages.html)依赖编译时的 Python 和动态库，版本不匹配时先解决导入问题 |
@@ -166,6 +166,27 @@ ros2 service type /mavros/cmd/command
 
 ## 5. 开发验证
 
+<a id="docker"></a>
+
+### 5.1 🐳 Docker 无硬件测试（可选）
+
+在装有 Docker 的电脑上进入仓库根目录执行。首次构建需要联网，运行时保持网络隔离，不挂载飞控或相机。
+
+```bash
+docker build -f tests/docker/Dockerfile -t frontarc-humble:test .
+docker run --rm --network none --shm-size=512m frontarc-humble:test
+```
+
+容器用 Ubuntu 22.04 和 Humble 的系统 Python 编译，FrontArc 节点使用 Miniforge 的 Conda Python 3.10。测试自动运行以下项目。
+
+- 启动 MAVROS、RealSense 驱动和虚拟屏幕上的 RViz2，核对串口速率、话题、服务和点云订阅。
+- 用虚拟串口模拟 MAVLink 飞控，运行联合启动、独立起飞和降落程序，检查地面上锁时机。模拟器只跟随垂直设定值。
+- 用 ONNX Runtime CPU 加载仓库模型，在预览模式验证合成深度图、点云、目标、轨迹和断流保护。
+
+测试代码不会安装到 Jetson。实机仍使用 Anaconda 和 TensorRT。
+
+### 5.2 本机单元测试
+
 在仓库根目录运行。没有 ONNX Runtime 时会跳过 ONNX 测试。
 
 ```bash
@@ -173,20 +194,22 @@ python3 scripts/verify_transform.py
 python3 -m unittest discover -s tests -v
 ```
 
-### 5.1 代码与模型来源
+### 5.3 代码与模型来源
 
 保留[原论文](https://ieeexplore.ieee.org/document/10528860)的学习式规划方法和[上游许可](../src/front_arc_fly/THIRD_PARTY_LICENSES)。[FrontArc 模型](../src/front_arc_fly/models/frontarc.onnx) 使用原权重导出，保留格点顺序、评分选优、深度解码、五次多项式与偏航算法。近目标沿选中轨迹方向截短，并将末速度和末加速度设为零。移除默认远距离目标和旧控制器。规划、起飞和降落程序分别独立运行。
 
-### 5.2 验证范围
+### 5.4 验证范围
 
 | 检查 | 当前结果 |
 | --- | --- |
+| Docker · Jammy ARM64 | 上述测试通过，覆盖 Humble 编译、MAVROS 921600 虚拟串口、RViz2 启停、1 米模拟起降和 CPU 预览 |
+| 额外模拟 · 虚拟屏幕与 MAVLink | 用合成深度和理想跟踪模型，实测 RViz2 鼠标连续给点、悬停、释放、降落上锁与遥控接管。地面 `z=0.70` 米时三次目标均为 `z=1.70` 米。该实验独立于上述 Docker 命令 |
 | Mac 离线 | 验证目标坐标换算、连续给点、起降交接、拒绝异常上锁与遥控接管。PyTorch 与 ONNX 8 组输入、重命名前后 ONNX 16 组输入和 15 个格点对照通过 |
 | 合成深度 · 理想跟踪 | 5、8、12 m 恒定深度下的 1、1.5、2 m 前向目标分别进入到达范围。3 m 恒定深度、2.5 m 目标下触及高度约束，进入 HOLD，未到达目标 |
-| JetPack 6.2.3 / Jammy ARM64 | 已核对软件包、库路径和接口。待 Jetson 验证实际编译、GPU 推理、ROS 通信、USB 相机与飞控 |
+| JetPack 6.2.3 | 另在 ARM64 容器解包 NVIDIA 官方软件包，已加载 TensorRT 10.3 和 CUDA 12.6，检查了 Python 接口和 `trtexec` 选项。引擎构建与 GPU 推理待 Jetson 验证 |
 | PX4 与实机 | 待验证固件行为、定位、外参、起降、接管与断流。离线测试未模拟真实动力学和惯性制动 |
 
-### 5.3 重新导出模型（可选）
+### 5.5 重新导出模型（可选）
 
 部署无需重新导出。开发时准备匹配的外部权重文件，在仓库根目录运行。导出目录单独存放，核对后再更新模型与参考样本。
 

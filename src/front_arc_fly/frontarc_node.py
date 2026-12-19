@@ -54,7 +54,7 @@ class FrontArc(Node):
         self.planner = FrontArcPlanner(models / 'lattice.npz', self.limits.speed, pitch)
         path = Path(param('engine', '~/.cache/frontarc/frontarc.engine')).expanduser()
         self.engine = pool.submit(Engine, path, models / 'reference.npz').result()
-        self.get_logger().info('TensorRT self-test PASS')
+        self.get_logger().info(f'{self.engine.backend} self-test PASS')
         self.future = None
         self.odom_stamp = self.image_stamp = self.valid_at = -np.inf
         self.last_status = ''
