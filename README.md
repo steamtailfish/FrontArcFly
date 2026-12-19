@@ -10,7 +10,6 @@
 
 <p align="center">
   <a href="docs/setup.md">⚡ 首次部署</a> ·
-  <a href="docs/checks.md#sitl">🐳 PX4 + Gazebo 仿真</a> ·
   <a href="docs/checks.md">🔧 无桨联调与排障</a> ·
   <a href="#flight">🛩️ 飞行操作</a> ·
   <a href="#reboot">🔄 重启飞控</a>
@@ -21,7 +20,7 @@ MicoVIO 直连 MicoAir743v3，由 PX4 融合。Jetson 通过 `/dev/ttyACM0` 读�
 **第一次部署**　已刷完 JetPack 6.2.3，从[安装 Jetson 依赖](docs/setup.md#jetson)开始。还没刷机则从[刷写系统](docs/setup.md#step-1)开始。完成[无桨联调](docs/checks.md)后再使用下方步骤。
 
 > [!CAUTION]
-> 当前版本尚未实飞验证。先完成[拆桨联调](docs/checks.md)和仿真或硬件在环验证，确认起降、遥控接管和断流处置。实飞时保持场地净空，异常时优先遥控接管。
+> 当前版本尚未实飞验证。先完成[拆桨联调](docs/checks.md)，确认起降、遥控接管和断流处置符合预期。实飞时保持场地净空，异常时优先遥控接管。
 
 <a id="flight"></a>
 

@@ -40,7 +40,7 @@ def verify_jetson():
 
 
 def verify_ros():
-    """Exercise the same installed Humble packages on Jetson and in the CPU test image."""
+    """Check the installed Humble packages and FrontArc flight programs."""
     from ament_index_python.packages import get_package_prefix, get_package_share_directory
     executables = Path(get_package_prefix('front_arc_fly')) / 'lib/front_arc_fly'
     sys.path.insert(0, str(executables))
@@ -51,7 +51,6 @@ def verify_ros():
     import scipy
     import rclpy
     from rclpy.type_support import check_for_type_support
-    from rclpy.publisher import Publisher
     from rclpy.subscription import Subscription
     from mavros_msgs.msg import ExtendedState, PositionTarget, State
     from mavros_msgs.srv import CommandBool, CommandLong
@@ -69,7 +68,7 @@ def verify_ros():
                 'Use a clean frontarc Python 3.10 environment.')
     print('FrontArc Python', sys.executable)
     print('OpenCV', cv2.__version__, 'NumPy', np.__version__, 'SciPy', scipy.__version__)
-    require(hasattr(Publisher, 'wait_for_all_acked') and hasattr(Subscription, 'topic_name'), 'rclpy API')
+    require(hasattr(Subscription, 'topic_name'), 'rclpy Subscription.topic_name')
     require(hasattr(rclpy, 'try_shutdown') and '/humble/' in rclpy.__file__, 'Source Humble')
     for srv in (CommandBool, CommandLong, Trigger):
         check_for_type_support(srv)
@@ -110,7 +109,7 @@ def verify_ros():
     require('depth_module.depth_profile' in launch.read_text(), 'Check RealSense launch API')
     require(any((Path(base)/'GeographicLib/geoids/egm96-5.pgm').is_file()
                 for base in ['/usr/share', '/usr/local/share']), 'Missing egm96-5.pgm')
-    for name in ('setpoint_bridge.py', 'takeoff.py', 'land.py', 'frontarc_node.py', 'frontarc_view.py', 'goal.py'):
+    for name in ('setpoint_bridge.py', 'takeoff.py', 'land.py', 'frontarc_node.py', 'frontarc_view.py'):
         require(shutil.which(str(executables / name)), f'Not executable: {name}')
         # Import installed entry points without entering __main__ or opening a connection.
         importlib.import_module(Path(name).stem)
@@ -121,4 +120,4 @@ def verify_ros():
 if __name__ == '__main__':
     verify_ros()
     verify_jetson()
-    print('FrontArc Jetson dependencies PASS. Still run bench_humble.py with the engine.')
+    print('FrontArc Jetson dependencies PASS')

@@ -11,3 +11,12 @@ __pycache__/
 *.db3
 *.mcap
 .venv*/
+
+# Local development and tests
+/tests/
+Dockerfile
+Dockerfile.*
+.dockerignore
+/scripts/export_frontarc.py
+/scripts/verify_transform.py
+/src/front_arc_fly/goal.py

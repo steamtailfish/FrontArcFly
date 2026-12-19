@@ -10,7 +10,7 @@ target_link_libraries(frontarc_depth_display PRIVATE rviz_default_plugins::rviz_
 pluginlib_export_plugin_description_file(rviz_common frontarc_plugins.xml)
 install(TARGETS frontarc_depth_display LIBRARY DESTINATION lib)
 
-install(PROGRAMS setpoint_bridge.py takeoff.py land.py frontarc_node.py frontarc_view.py goal.py
+install(PROGRAMS setpoint_bridge.py takeoff.py land.py frontarc_node.py frontarc_view.py
         DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY frontarc DESTINATION lib/${PROJECT_NAME} PATTERN "__pycache__" EXCLUDE)
 install(DIRECTORY launch config models DESTINATION share/${PROJECT_NAME} PATTERN "__pycache__" EXCLUDE)

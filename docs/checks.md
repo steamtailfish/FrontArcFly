@@ -4,16 +4,6 @@
 
 全程拆桨，飞控保持上锁。完成[首次部署](setup.md#step-3)后新开 Bash 终端。只运行下面的预览节点，关闭设定值转发程序和其他实控节点。
 
-## 可选 · 不接飞控和相机测试 Jetson
-
-预览测试在本机 ROS 域 93 加载已安装的配置，用模拟的 848×480 深度图、内参、里程计和 RViz 给点检查点云、目标高度、轨迹和断流保护。测试使用零俯角和零偏移。
-
-```bash
-cd ~/FrontArcFly
-python3 scripts/check_jetson.py
-python3 tests/bench_humble.py
-```
-
 ## 1. 检查飞控、D455 和定位
 
 ### 1.1 🔌 终端 1 · 飞控与相机
@@ -115,10 +105,10 @@ ros2 topic echo /frontarc/status
 **✅ 验证**　`start` 返回 `HOLD` 后，点击 RViz2 工具栏的 **2D Goal Pose**，在青色箭头前方约两格处按下左键、拖动并松开。应看到黄色目标和红色轨迹，状态切换到 `PLAN` 或 `TRACK`，预览参考沿相应方向变化。拆桨静放时无人机不会跟随，超过跟踪误差后回到 `IDLE` 属于预期。恢复输入不会自动继续旧目标。
 
 - 用 `ros2 topic hz /frontarc/preview` 测量输出，目标频率 50 Hz。另开终端执行 `ros2 topic echo /frontarc/preview`，核对 ENU 位置、速度和偏航。
-- 在预览期间结束终端 1 的联合启动，确认规划器回到 `IDLE`、停止输出。单独的深度断流测试见 `tests/bench_humble.py`。
+- 在预览期间结束终端 1 的联合启动，确认规划器回到 `IDLE`、停止输出。
 - 观察 `image_to_result`，它包含采集、传输、推理和定时器等待。确认里程计与图像时间戳差不超过 100 ms，延迟稳定且有余量。检查 USB 供电、散热和持续运行表现。
 
-完成后退出预览节点。实飞前先在隔离的 PX4 SITL 或硬件在环环境中验证当前固件的 Offboard 切换、起降、上锁、遥控接管和断流处置。
+完成后退出预览节点。实飞前须验证当前固件的 Offboard 切换、起降、上锁、遥控接管和断流处置。
 
 ## 3. ⚠️ 通道交接与异常
 
@@ -144,7 +134,7 @@ ros2 service type /mavros/cmd/command
 
 | 现象 | 排查步骤 |
 | --- | --- |
-| `colcon` 扫描到 catkin 或仿真包 | 回到 `~/FrontArcFly`，执行 `bash scripts/deploy_jetson.sh`。脚本只编译 `src` 下的 `front_arc_fly` |
+| `colcon` 扫描到其他工作区的包 | 回到 `~/FrontArcFly`，执行 `bash scripts/deploy_jetson.sh`。脚本只编译 `src` 下的 `front_arc_fly` |
 | MAVROS 报 geoid 缺失 | 执行 `sudo geographiclib-get-geoids egm96-5`，若下载失败，确认 Jetson 能访问 SourceForge。文件应位于 `/usr/share/GeographicLib/geoids/egm96-5.pgm` |
 | D455 没图或话题名不同 | 检查 USB 3 与设备权限。用 `ros2 launch realsense2_camera rs_launch.py --show-args` 和 `ros2 topic list -t` 核实版本及命名空间。若驱动缺少 udev 规则，按 [RealSense Jetson 安装说明](https://github.com/realsenseai/librealsense/blob/master/doc/installation_jetson.md) 排查。改动 `depth_topic` 时同步调整 `camera_info_topic` 和 RViz 深度图话题，重新编译 |
 | `depth=stale` 或 `check camera/odom stamps` | 比对两路 header 时间、MAVROS TIMESYNC、系统时钟和话题频率。联合启动为相机加载 [8 MiB 的 Fast DDS 共享内存配置](../src/front_arc_fly/config/depth_fastdds.xml)，避免大帧在[较小的共享内存段](https://fast-dds.docs.eprosima.com/en/v2.6.11/fastdds/transport/shared_memory/shared_memory.html)中被覆盖 |
@@ -166,96 +156,9 @@ ros2 service type /mavros/cmd/command
 | 串口权限和波特率 | 加入 `dialout` 组，联合启动已指定 `/dev/ttyACM0:921600`。单独运行 MAVROS 时使用[首次部署第 2.2 节](setup.md#step-2)设置的默认值 |
 | 飞控和定位 | 保留现有 PX4 与 MicoVIO 配置，验证融合里程计、深度、遥控接管和起降。旧控制器参数与 IMU 高频输出脚本不需要重新配置 |
 
-## 5. 开发验证
-
-<a id="docker"></a>
-
-### 5.1 🐳 Docker 无硬件测试（可选）
-
-在装有 Docker 的电脑上进入仓库根目录执行。首次构建需要联网，运行时保持网络隔离，不挂载飞控或相机。
-
-```bash
-docker build -f tests/docker/Dockerfile -t frontarc-humble:test .
-docker run --rm --network none --shm-size=512m frontarc-humble:test
-```
-
-容器用 Ubuntu 22.04 和 Humble 的系统 Python 编译，FrontArc 节点使用 Miniforge 的 Conda Python 3.10。测试自动运行以下项目。
-
-- 启动 MAVROS、RealSense 驱动和虚拟屏幕上的 RViz2，核对串口速率、话题、服务和点云订阅。
-- 用虚拟串口模拟 MAVLink 飞控，运行联合启动、独立起飞和降落程序，检查地面上锁时机。模拟器只跟随垂直设定值。
-- 用 ONNX Runtime CPU 加载仓库模型，在预览模式验证合成深度图、点云、目标、轨迹和断流保护。
-
-测试代码不会安装到 Jetson。实机仍使用 Anaconda 和 TensorRT。
-
-<a id="sitl"></a>
-
-#### PX4 SITL + Gazebo 实飞流程仿真
-
-在仓库根目录执行。首次构建和更新代码后都要构建两个镜像。全程断开飞控，无需修改 QGC。
-
-```bash
-docker build -f tests/docker/Dockerfile -t frontarc-humble:test .
-docker build -t frontarc-sitl:test tests/sitl
-docker run --rm --network none --shm-size=512m -v "$PWD/log/sitl:/results" frontarc-sitl:test
-```
-
-脚本在虚拟屏幕打开 RViz2，按 README 的顺序检查里程计、模拟飞手切档、单独起飞、鼠标点击 **2D Goal Pose**、绕柱、悬停、释放规划器、单独降落上锁，最后切回 Position。看到 `PASS` 后在 `log/sitl/flight-*/` 查看 `metrics.json`、RViz2 截图、轨迹和 PX4 ULog。
-
-默认立柱在正前方。在 `docker run` 的镜像名前加以下选项可切换场景或录制 RViz2 画面。
-
-| 选项 | 预期结果 |
-| --- | --- |
-| `-e FRONTARC_SCENE=left` 或 `-e FRONTARC_SCENE=right` | 立柱偏左或偏右 8 厘米，绕行后在目标附近降落 |
-| `-e FRONTARC_SCENE=clear` | 空场对照，飞到同一距离的目标后降落 |
-| `-e FRONTARC_SCENE=blocked` | 整面墙封路，无可用路径时保持 `HOLD`，水平漂移不超过 0.10 米，释放规划器后原地降落 |
-| `-e FRONTARC_RECORD=1` | 保存从 RViz2 指点到落地的 `rviz.mp4` |
-
-- [PX4 v1.16.0 和 Gazebo Harmonic](https://docs.px4.io/v1.16/en/sim_gazebo_gz/) 使用 X500 动力学。PX4 融合模拟的[外部视觉里程计](https://docs.px4.io/v1.16/en/ros/external_position_estimation)，关闭 GPS 融合。MAVROS 通过容器内 UDP 连接，实机仍走 `/dev/ttyACM0:921600`。
-- [RealSense D455](https://www.realsenseai.com/wp-content/uploads/2026/03/RealSense-D400-Series-Datasheet-Mar-2026.pdf#page=84) 采用理想深度相机近似，配置为 848×480、30 Hz、水平视场 87°，有效距离取 0.35～10 米。假定相机在机体原点前方 18 厘米、上方 2 厘米，输出毫米深度和相机内参。实机安装位置以测量为准。
-- [仿真测试](../tests/sitl) 使用仓库 ONNX 模型和 CPU 推理。确认 RViz2 画出机头和点云后，每轮只点击一个约 2.75 米外的目标。有柱场景要求起点到目标的直线穿过立柱，实测轨迹需满足配置的中心到障碍表面的距离。净空另扣除 0.40 米桨盘包络半径和采样余量。检查全程无障碍物接触、落点水平误差不超过 0.30 米。用 ULog 和 Gazebo 接触记录复核飞行模式、外部视觉融合、触地、落地检测和普通上锁顺序。
-- 容器内用地面站心跳维持 PX4 数据链路，用 PX4 控制台模拟飞手切档。仿真默认用 Cyclone DDS，降低软件渲染和录屏的调度优先级，RViz2 限为 5 帧/秒。实机保留原来的 Fast DDS、相机共享内存和遥控器切档方式。
-- 超时或空中出现 `STOP` 会判失败，保留该轮日志。落地上锁后的 `STOP - PX4 disarmed` 属于正常停发。
-
-### 5.2 本机单元测试
-
-在仓库根目录运行。没有 ONNX Runtime 时会跳过 ONNX 测试。
-
-```bash
-python3 scripts/verify_transform.py
-python3 -m unittest discover -s tests -v
-```
-
-### 5.3 代码与模型来源
+## 代码与模型来源
 
 保留[原论文](https://ieeexplore.ieee.org/document/10528860)的学习式规划方法和[上游许可](../src/front_arc_fly/THIRD_PARTY_LICENSES)。[FrontArc 模型](../src/front_arc_fly/models/frontarc.onnx) 使用原权重导出，保留格点顺序、评分选优、深度解码、五次多项式与偏航算法。RViz2 指点按目标高度规划。规划器用 D455 深度检查路径净空，直达受阻时结合模型首选方向选择绕行侧，在转弯处和目标附近减速。规划、起飞和降落程序分别独立运行。
-
-### 5.4 验证范围
-
-| 检查 | 当前结果 |
-| --- | --- |
-| Docker · Jammy ARM64 | 上述测试通过，覆盖 Humble 编译、MAVROS 921600 虚拟串口、RViz2 启停、1 米模拟起降和 CPU 预览 |
-| 额外模拟 · 虚拟屏幕与 MAVLink | 用合成深度和理想跟踪模型，实测 RViz2 鼠标连续给点、悬停、释放、降落上锁与遥控接管。地面 `z=0.70` 米时三次目标均为 `z=1.70` 米。该实验独立于上述 Docker 命令 |
-| Mac 离线 | 验证目标坐标换算、连续给点、起降交接、拒绝异常上锁与遥控接管。PyTorch 与 ONNX 8 组输入、重命名前后 ONNX 16 组输入和 15 个格点对照通过 |
-| 合成深度 · 理想跟踪 | 5、8、12 m 恒定深度下的 1、1.5、2 m 前向目标分别进入到达范围。3 m 恒定深度、2.5 m 目标只剩 0.5 m 净空，规划器保持 HOLD，未前移 |
-| Docker · PX4 SITL + Gazebo | 在 X500、模拟外部视觉和理想 D455 深度下，验证了起飞、RViz2 单目标绕柱、悬停、降落上锁和退出 Offboard。仿真超时保护与实机相同 |
-| JetPack 6.2.3 | 另在 ARM64 容器解包 NVIDIA 官方软件包，已加载 TensorRT 10.3 和 CUDA 12.6，检查了 Python 接口和 `trtexec` 选项。引擎构建与 GPU 推理待 Jetson 验证 |
-| 实机 | 待验证实际机架动力学、MicoAir743v3 固件和遥控接管、MicoVIO 延迟与漂移、D455 外参和深度噪声、起降与断流处置 |
-
-### 5.5 重新导出模型（可选）
-
-部署无需重新导出。开发时准备匹配的外部权重文件，在仓库根目录运行。导出目录单独存放，核对后再更新模型与参考样本。
-
-```bash
-conda create -n frontarc-export python=3.10 pip
-conda activate frontarc-export
-python -m pip install numpy==1.26.4 scipy==1.13.1 PyYAML opencv-python-headless==4.11.0.86 \
-  torch==2.7.1 onnx==1.17.0 onnxruntime==1.19.2
-python scripts/export_frontarc.py /path/to/frontarc.pth --output /tmp/frontarc-export
-python scripts/verify_transform.py
-python -m unittest discover -s tests -v
-```
-
-原权重 SHA-256 为 `09ec31094ed83e09702efc1facf18076564ebbe1afc164960c41036e16ba229f`。导出脚本生成 `frontarc.onnx` 和 `reference.npz`。仓库中的 `lattice.npz` 需与训练时的格点一致。格点校验和单元测试读取仓库内的模型文件。
 
 ## 📚 参考资料
 
