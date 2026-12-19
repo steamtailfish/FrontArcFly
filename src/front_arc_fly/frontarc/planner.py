@@ -36,7 +36,10 @@ def from_mavros(msg):
 
 
 def prepare_depth(msg, min_valid):
-    depth = decode_depth_image(msg)
+    return normalize_depth(decode_depth_image(msg), min_valid)
+
+
+def normalize_depth(depth, min_valid):
     depth = cv2.resize(depth, (160, 96), interpolation=cv2.INTER_NEAREST)
     valid = np.isfinite(depth) & (depth >= 0.04)
     centre = valid[32:64, 52:108]
@@ -77,8 +80,23 @@ class FrontArcPlanner:
         rot = g['rotations'][index]
         return np.array([p, rot @ value[3:6] * self.speed, rot @ value[6:9] * self.accel])
 
-    def predict(self, engine, image, pose, reference, goal, min_valid):
-        depth = prepare_depth(image, min_valid)
+    def predict(self, engine, image, pose, reference, goal, min_valid, *,
+                clearance=None, calibration=None, origin=None, generation=None):
+        raw = decode_depth_image(image)
+        depth = normalize_depth(raw, min_valid)
+        if clearance is not None:
+            if (calibration is None or not image.header.frame_id
+                    or calibration.header.frame_id != image.header.frame_id
+                    or (calibration.width, calibration.height) != (image.width, image.height)):
+                raise ValueError('Waiting for matching D455 CameraInfo')
+            p = np.asarray(calibration.p).reshape(3, 4)
+            if (not np.isfinite(p).all() or min(p[0, 0], p[1, 1]) <= 0
+                    or not 0 < p[0, 2] < image.width or not 0 < p[1, 2] < image.height):
+                raise ValueError('Invalid D455 calibration')
+            if goal is not None:
+                clearance.observe(raw, p, pose, origin, goal, generation)
+        if goal is None:
+            goal = pose.position
         rotation = pose.rotation @ self.camera
         _, velocity, acceleration = reference
         # Give the network a directional goal across the full trained horizon.
@@ -90,9 +108,14 @@ class FrontArcPlanner:
         end[0] += pose.position
         return end
 
-    def polynomial(self, start, end, goal):
+    def polynomial(self, start, end, goal, *, planar=False):
         # The trained lattice extends to 10 m. Keep the selected direction, but
         # stop at the remaining range when a primitive would overshoot a near goal.
+        if planar:
+            # A 2-D RViz goal has a known flight plane. Preserve the network's
+            # horizontal choice without following an unrelated vertical offset.
+            end = end.copy()
+            end[:, 2] = (goal[2], 0., 0.)
         offset = end[0] - start[0]
         length = np.linalg.norm(offset)
         # Project the goal onto this ray. A primitive pointing away cannot
@@ -101,6 +124,8 @@ class FrontArcPlanner:
         duration = self.horizon
         if length > remaining:
             end = np.array([start[0] + offset * (remaining / length), np.zeros(3), np.zeros(3)])
+            if planar:
+                end[0, 2] = goal[2]
             duration = min(duration, max(2.2, 2.5 * remaining / self.speed))
         # Poly5Solver also accepts vector coefficients (one column per ENU axis).
         return Poly5Solver(*start, *end, duration)

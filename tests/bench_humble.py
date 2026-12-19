@@ -114,11 +114,12 @@ def main(planner=('ros2', 'run', 'front_arc_fly', 'frontarc_node.py')):
     processes = []
     try:
         view = ('ros2', 'run', 'front_arc_fly', 'frontarc_view.py')
-        common = ('pitch_angle_deg:=0.0', 'odom_topic:=/bench/odom', 'depth_topic:=/bench/depth')
+        common = ('pitch_angle_deg:=0.0', 'odom_topic:=/bench/odom', 'depth_topic:=/bench/depth',
+                  'camera_info_topic:=/bench/info', 'camera_offset_flu:=[0.0,0.0,0.0]')
         # In Humble, an unscoped -p can lose to a node-specific section in the YAML.
         for command, name, extra in [
             (planner, 'frontarc', ('live:=false',)),
-            (view, 'frontarc_view', ('camera_info_topic:=/bench/info', 'camera_offset_flu:=[0.0,0.0,0.0]')),
+            (view, 'frontarc_view', ()),
         ]:
             args = [*command, '--ros-args', '--params-file', str(config / 'orin_nx.yaml')]
             for parameter in (*common, *extra):

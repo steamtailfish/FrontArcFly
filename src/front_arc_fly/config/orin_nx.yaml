@@ -5,16 +5,15 @@
     pitch_angle_deg: 0.0    # forward D455, positive down, measure before enabling output
     odom_timeout: 0.20
     sync_tolerance: 0.10
-frontarc_view:
-  ros__parameters:
     camera_info_topic: /camera/camera/depth/camera_info
-    camera_offset_flu: [0.0, 0.0, 0.0]  # body origin to depth imager, forward/left/up (m), display only
+    camera_offset_flu: [0.0, 0.0, 0.0]  # body origin to depth imager, forward/left/up (m)
 frontarc:
   ros__parameters:
     speed: 1.0              # FrontArc time scaling, m/s
     radius: 3.0             # horizontal bound around planner start, m
     vertical: 0.45          # absolute z deviation from planner start, m
     arrival: 0.30           # measured 3-D goal tolerance, m
+    obstacle_clearance: 0.60  # horizontal centre-to-surface distance, including propellers and reserve (m)
     tracking_error: 0.55    # maximum position reference error, m
     max_velocity: 1.25      # reference norm, m/s
     max_acceleration: 1.5   # reference norm, m/s^2

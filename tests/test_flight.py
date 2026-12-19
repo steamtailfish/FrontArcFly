@@ -8,6 +8,7 @@ from scipy.spatial.transform import Rotation
 
 PACKAGE = Path(__file__).resolve().parents[1] / 'src/front_arc_fly'
 sys.path.insert(0, str(PACKAGE))
+from frontarc.clearance import DepthClearance
 from frontarc.control import Control, Limits, stationary
 from frontarc.planner import Pose, FrontArcPlanner, from_mavros, prepare_depth, decode_depth_image
 from frontarc.engine import SHAPES
@@ -57,7 +58,7 @@ class Sensors(unittest.TestCase):
     def test_config(self):
         config = yaml.safe_load((PACKAGE/'config/orin_nx.yaml').read_text())
         params = {**config['/**']['ros__parameters'], **config['frontarc']['ros__parameters']}
-        for name in ('odom_topic', 'depth_topic', 'pitch_angle_deg'):
+        for name in ('odom_topic', 'depth_topic', 'pitch_angle_deg', 'camera_info_topic', 'camera_offset_flu'):
             params.pop(name)
         self.assertEqual(Limits(**params), Limits())
         with self.assertRaises(ValueError):
@@ -98,6 +99,15 @@ class Flight(unittest.TestCase):
         self.c.set_goal(np.array([1., 0., 0.]), 1.02, planar=True)
         self.assertAlmostEqual(self.c.goal[2], 1.)
 
+    def test_keep_steady_takeoff_height_through_planner_handoff(self):
+        self.c.state(True, True, 'OFFBOARD', 1)
+        self.c.air(True, 1)
+        self.c.start(1, flight_z=1.05)
+        self.assertAlmostEqual(self.c.reference[0, 2], 1.05)
+        self.assertAlmostEqual(self.c.pose.position[2], 1.)
+        self.c.hold('operator hold')
+        self.assertAlmostEqual(self.c.reference[0, 2], 1.)
+
     def test_old_future_after_cancel(self):
         self.enter()
         self.c.set_goal(self.goal, 1.02)
@@ -106,6 +116,16 @@ class Flight(unittest.TestCase):
         self.c.set_goal(self.goal, 1.03)
         self.c.accept(self.planner, token, stationary(self.goal), 1.02, 1.04)
         self.assertIsNone(self.c.poly)
+
+    def test_rviz_primitive_ends_level_with_nonzero_network_pitch(self):
+        self.enter()
+        self.c.set_goal(self.goal, 1.01, planar=True)
+        end = np.array([[4., 1., 3.], [0., 0., .3], [0., 0., .1]])
+        self.c.accept(self.planner, self.c.generation, end, 1.01, 1.02)
+        poly = self.c.poly
+        self.assertGreater(poly.get_position(poly.duration)[1], 0.)
+        np.testing.assert_allclose(poly.get_position(np.linspace(0., poly.duration, 60)[:, None])[:, 2], 1.)
+        self.assertEqual(end[0, 2], 3.)
 
     def test_camera_loss_latches_hold(self):
         self.enter()
@@ -186,6 +206,10 @@ class Flight(unittest.TestCase):
         self.enter()
         self.c.set_goal(self.goal, 1.01)
         frame = image(np.full((480, 848), int(depth * 1000), np.uint16))
+        frame.header = Obj(frame_id='camera_depth_optical_frame')
+        info = Obj(header=frame.header, width=848, height=480,
+                   p=[447., 0., 423.5, 0., 0., 447., 239.5, 0., 0., 0., 1., 0.])
+        guard = DepthClearance(self.c.limits, 0., np.zeros(3))
         for i in range(1, 1001):
             now = 1 + i * 0.02
             # Ideal reference follower, not PX4 dynamics.
@@ -197,12 +221,15 @@ class Flight(unittest.TestCase):
             if self.c.goal is None:
                 break
             if i % 3 == 1:
-                end = self.planner.predict(run, frame, self.c.pose, self.c.reference, self.goal, .65)
-                self.c.accept(self.planner, self.c.generation, end, now, now)
+                end = self.planner.predict(run, frame, self.c.pose, self.c.reference, self.goal, .65,
+                                           calibration=info, clearance=guard, origin=self.c.origin,
+                                           generation=self.c.generation)
+                self.c.accept(self.planner, self.c.generation, end, now, now, clearance=guard)
         print('Ideal follower:', self.c.reason, self.c.pose.position, 'elapsed', now-1)
         if depth == 3:
             self.assertEqual(self.c.stage, 'HOLD')
-            self.assertEqual(self.c.reason, 'reference outside limits')
+            self.assertEqual(self.c.reason, 'vehicle or goal too close to obstacle')
+            np.testing.assert_array_equal(self.c.pose.position, self.c.origin)
         else:
             self.assertEqual(self.c.reason, 'arrived')
 

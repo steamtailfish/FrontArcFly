@@ -192,8 +192,16 @@ class Relay:
             if self.role and self.expired(now):
                 if f.armed and f.landed != AIR:
                     raise ValueError('input lost during ground transition')
+                hover = Target.hold(f.pose, ground=not f.armed)
+                # Do not recapture the small height error on a settled takeoff.
+                # An interrupted climb must still hold the measured position.
+                if (self.role == 'takeoff' and f.armed and self.stage == 'ACTIVE'
+                        and self.target.mask == POSITION and f.stationary(now)
+                        and abs(self.target.position[2]-f.pose.position[2]) < 0.08
+                        and abs(self.target.velocity[2]) < 0.08):
+                    hover.position[2] = self.target.position[2]
                 self.role, self.stage, self.reason = None, 'HOLD', 'input ended'
-                self.target = Target.hold(f.pose, ground=not f.armed)
+                self.target = hover
             if f.armed and self.role in ('planner', None) and f.landed != AIR:
                 raise ValueError('unexpected landed state')
             if not f.armed and f.landed != GROUND:

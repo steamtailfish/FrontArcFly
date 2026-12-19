@@ -1,21 +1,6 @@
 """Display geometry in MAVROS map (ENU). Never feed display clouds into inference."""
 import numpy as np
-from scipy.spatial.transform import Rotation
-
-
-def depth_to_map(depth, projection, pose, pitch_deg, offset, stride=8):
-    """Back-project rectified depth (metres) using the depth imager's CameraInfo.P."""
-    p = np.asarray(projection).reshape(3, 4)
-    fx, fy, cx, cy = p[0, 0], p[1, 1], p[0, 2], p[1, 2]
-    if not np.isfinite(p).all() or min(fx, fy) <= 0:
-        raise ValueError('Invalid depth CameraInfo.P')
-    sampled = depth[::stride, ::stride]
-    v, u = np.nonzero(np.isfinite(sampled) & (sampled >= 0.15) & (sampled <= 8.0))
-    z = sampled[v, u]
-    # Optical right/down/forward -> forward/left/up, then camera mount -> vehicle.
-    flu = np.column_stack((z, (cx - u * stride) * z / fx, (cy - v * stride) * z / fy))
-    mount = Rotation.from_euler('y', pitch_deg, degrees=True).as_matrix()
-    return (flu @ mount.T + offset) @ pose.rotation.T + pose.position
+from .depth_image import depth_to_map
 
 
 def nearest_pose(history, stamp, tolerance):
@@ -64,7 +49,8 @@ def flight_markers(ctrl, stamp, ready):
     arrow.pose.orientation.w = float(np.cos(pose.yaw / 2))
     label = marker(1, Marker.TEXT_VIEW_FACING, pose.position + [0., -0.50, 0.15],
                    (0., 0., 0.20), (1., 1., 1.) if ready else (1., 0.4, 0.1))
-    label.text = f"{ctrl.stage}\ndepth={'ok' if ready else 'unavailable'}"
+    label.text = ('IDLE\nreleased' if ready is None else
+                  f"{ctrl.stage}\ndepth={'ok' if ready else 'unavailable'}")
     target = marker(2, Marker.SPHERE, ctrl.goal if ctrl.goal is not None else pose.position,
                     (0.18, 0.18, 0.18), (1., 0.85, 0.0))
     if ctrl.goal is None:

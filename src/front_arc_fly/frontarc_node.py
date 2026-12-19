@@ -19,11 +19,12 @@ from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import Image, PointCloud2
+from sensor_msgs.msg import CameraInfo, Image, PointCloud2
 from visualization_msgs.msg import MarkerArray
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
+from frontarc.clearance import DepthClearance
 from frontarc.control import Control, Limits, stationary
 from frontarc.engine import Engine
 from frontarc.flight import Target
@@ -52,10 +53,13 @@ class FrontArc(Node):
         if not np.isfinite(pitch) or abs(pitch) > 45:
             raise ValueError('Check D455 pitch_angle_deg')
         self.planner = FrontArcPlanner(models / 'lattice.npz', self.limits.speed, pitch)
+        self.clearance = DepthClearance(self.limits, pitch, param('camera_offset_flu', [0., 0., 0.]))
+        self.calibration = None
         path = Path(param('engine', '~/.cache/frontarc/frontarc.engine')).expanduser()
         self.engine = pool.submit(Engine, path, models / 'reference.npz').result()
         self.get_logger().info(f'{self.engine.backend} self-test PASS')
         self.future = None
+        self.released = False
         self.odom_stamp = self.image_stamp = self.valid_at = -np.inf
         self.last_status = ''
         self.inference_ms = 0.0
@@ -72,6 +76,8 @@ class FrontArc(Node):
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.create_subscription(Odometry, param('odom_topic', '/mavros/local_position/odom'),
                                  self.on_odom, qos)
+        self.create_subscription(CameraInfo, param('camera_info_topic', '/camera/camera/depth/camera_info'),
+                                 self.on_info, qos)
         self.create_subscription(Image, param('depth_topic', '/camera/camera/depth/image_rect_raw'),
                                  self.on_depth, qos)
         self.create_subscription(State, '/mavros/state', self.on_state, qos)
@@ -124,9 +130,12 @@ class FrontArc(Node):
         self.odom_stamp = stamp(msg)
         self.ctrl.odometry(pose, monotonic() - max(age, 0))
 
+    def on_info(self, msg):
+        self.calibration = msg
+
     def on_depth(self, msg):
         c = self.ctrl
-        if self.future is not None or c.pose is None or stamp(msg) <= self.image_stamp:
+        if self.released or self.future is not None or c.pose is None or stamp(msg) <= self.image_stamp:
             return
         age = self.age(msg)
         if (not -0.05 <= age <= self.limits.plan_timeout or
@@ -138,9 +147,10 @@ class FrontArc(Node):
         self.token = c.generation
         # Run a non-commanding inference even in IDLE, for bench checks.
         ref = stationary(c.pose.position) if c.reference is None else c.reference
-        goal = c.pose.position if c.goal is None else c.goal
         self.future = self.pool.submit(self.planner.predict, self.engine, msg, c.pose, ref,
-                                       goal, self.limits.min_valid)
+                                       c.goal, self.limits.min_valid,
+                                       clearance=self.clearance, calibration=self.calibration,
+                                       origin=c.origin if c.goal is not None else None, generation=self.token)
 
     def collect(self, now):
         if self.future is None or not self.future.done():
@@ -157,7 +167,7 @@ class FrontArc(Node):
         self.valid_at = self.captured
         self.inference_ms = (now - self.captured) * 1000
         self.health = 'ok'
-        self.ctrl.accept(self.planner, self.token, end, self.captured, now)
+        self.ctrl.accept(self.planner, self.token, end, self.captured, now, clearance=self.clearance)
 
     def ready(self):
         return monotonic() - self.valid_at <= self.limits.plan_timeout
@@ -185,6 +195,9 @@ class FrontArc(Node):
             response.message = 'Request hold first and wait for stable hover'
             return response
         c.stop('operator released control')
+        # A live process cannot acquire another flight after release. Leave
+        # the camera and RViz running, but free inference capacity for landing.
+        self.released = c.live
         response.success = True
         response.message = 'Planner idle. Wait for bridge HOLD before running another program.'
         return response
@@ -211,7 +224,7 @@ class FrontArc(Node):
         stamp_now = self.get_clock().now().to_msg()
         try:
             if self.markers.get_subscription_count():
-                self.markers.publish(flight_markers(c, stamp_now, self.ready()))
+                self.markers.publish(flight_markers(c, stamp_now, None if self.released else self.ready()))
             if c.poly is not None and self.trajectory.get_subscription_count():
                 self.trajectory.publish(xyz_cloud(trajectory_points(c.poly), stamp_now))
         except Exception as exc:
@@ -239,6 +252,8 @@ class FrontArc(Node):
             self.get_logger().info(status)
             self.last_status = status
         health = self.health if self.health != 'ok' or self.ready() else 'stale'
+        if self.released:
+            health = 'paused'
         status += (f' odom_age={monotonic()-c.pose_at:.3f}s depth={health}'
                    f' image_to_result={self.inference_ms:.1f}ms output={self.output}')
         self.status_pub.publish(String(data=status))

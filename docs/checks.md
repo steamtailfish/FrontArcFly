@@ -91,7 +91,9 @@ ros2 launch front_arc_fly orin.launch.py
 | Heading and goal | `/frontarc/markers`，显示机头、状态和已接受的目标 |
 | Best trajectory | `/frontarc/best_traj_visual`，红色点列，仅在规划器跟踪时显示 |
 
-点云用深度相机 `CameraInfo.P` 和时间差不超过 100 ms 的 PX4 融合位姿生成。驱动的 `pointcloud.enable` 保持关闭。`pitch_angle_deg` 向下为正，规划器和点云共用。`camera_offset_flu` 按机体原点到深度光心的前、左、上偏移填写，单位为米，仅用于显示。改动后重新编译。
+点云和规划器的净空检查共用深度相机 `CameraInfo.P`、相机外参和 PX4 融合位姿，允许的图像与里程计时间差为 100 ms。驱动的 `pointcloud.enable` 保持关闭。在 [orin_nx.yaml](../src/front_arc_fly/config/orin_nx.yaml) 中按实际安装填写 `pitch_angle_deg`（向下为正）及 `camera_offset_flu`（机体原点到深度光心的前、左、上偏移，单位为米）。改动后重新编译。
+
+`obstacle_clearance` 默认 0.60 米，指机体中心到障碍表面的水平距离，需覆盖机身、桨盘和制动余量。规划器从原始深度提取飞行高度附近的障碍，检查预测轨迹，必要时先转向再绕行。找不到足够空间或前方深度不足会转入 `HOLD`。每次给点重新记录障碍，仍需留意镜头盲区、细线、反光物和移动物体。
 
 回到终端 2，先看状态。期望 `TensorRT self-test PASS`、`IDLE`、`depth=ok`，输出为 `/frontarc/preview`。以下两条检查命令中的持续监听可用 `Ctrl+C` 结束。
 
@@ -100,7 +102,7 @@ ros2 topic echo /frontarc/status std_msgs/msg/String
 ros2 topic info /mavros/setpoint_raw/local -v
 ```
 
-确认实控话题没有发布者，保持拆桨，机头前方留出空间。在同一终端按顺序执行。
+确认实控话题没有发布者，保持拆桨，机头前方留出空间。用稳固支架使相机接近预计飞行高度，避免将近处桌面或地面识别为障碍。在同一终端按顺序执行。
 
 ```bash
 ros2 service call /frontarc/start std_srvs/srv/Trigger '{}'
@@ -123,7 +125,7 @@ ros2 topic echo /frontarc/status
 - 终端 1 的 `READY` 只表示设定值转发已准备好，不代表 D455 已就绪。未解锁、仍在地面 Position 档时，检测到移动会暂停发送，静止 1 秒后从当前位置重新预发送 2 秒。进入 Offboard 后移动保护和故障停发保持生效。
 
 - [MAVROS](https://github.com/mavlink/mavros/blob/ros2/mavros/src/plugins/setpoint_raw.cpp) 负责 ENU 到 NED 转换。跟踪使用位置、速度前馈和偏航（掩码 2496），地面等待和下降使用水平位置、竖直速度和偏航（掩码 2500）。必须在所用 PX4 固件上验证混合轴控制与[落地检测](https://docs.px4.io/v1.16/en/advanced_config/land_detector)。
-- 转发程序每次只接受一个独立程序的输入。正常空中交接时，输入结束超过 0.16 秒且定位和空中状态健康，转发程序以实测位置保持。起降过渡阶段失去输入、遥控切出、定位突跳或超时等情况可触发 `STOP`，不会自动恢复。
+- 转发程序每次只接受一个独立程序的输入。正常空中交接时，输入结束超过 0.16 秒且定位和空中状态健康，转发程序以实测位置保持。起飞完成且稳定在目标高度附近时保留起飞高度设定值。起降过渡阶段失去输入、遥控切出、定位突跳或超时等情况可触发 `STOP`，不会自动恢复。
 - 深度断流、预测失败或参考越限时，规划器在定位健康时转 `HOLD`。里程计失效、跟踪误差过大等会导致规划器停发。若转发程序也停发，飞控按现有失联配置处置，不能假设会自动悬停。
 
 <a id="reboot-check"></a>
@@ -185,6 +187,35 @@ docker run --rm --network none --shm-size=512m frontarc-humble:test
 
 测试代码不会安装到 Jetson。实机仍使用 Anaconda 和 TensorRT。
 
+<a id="sitl"></a>
+
+#### PX4 SITL + Gazebo 实飞流程仿真
+
+在仓库根目录执行。首次构建和更新代码后都要构建两个镜像。全程断开飞控，无需修改 QGC。
+
+```bash
+docker build -f tests/docker/Dockerfile -t frontarc-humble:test .
+docker build -t frontarc-sitl:test tests/sitl
+docker run --rm --network none --shm-size=512m -v "$PWD/log/sitl:/results" frontarc-sitl:test
+```
+
+脚本在虚拟屏幕打开 RViz2，按 README 的顺序检查里程计、模拟飞手切档、单独起飞、鼠标点击 **2D Goal Pose**、绕柱、悬停、释放规划器、单独降落上锁，最后切回 Position。看到 `PASS` 后在 `log/sitl/flight-*/` 查看 `metrics.json`、RViz2 截图、轨迹和 PX4 ULog。
+
+默认立柱在正前方。在 `docker run` 的镜像名前加以下选项可切换场景或录制 RViz2 画面。
+
+| 选项 | 预期结果 |
+| --- | --- |
+| `-e FRONTARC_SCENE=left` 或 `-e FRONTARC_SCENE=right` | 立柱偏左或偏右 8 厘米，绕行后在目标附近降落 |
+| `-e FRONTARC_SCENE=clear` | 空场对照，飞到同一距离的目标后降落 |
+| `-e FRONTARC_SCENE=blocked` | 整面墙封路，无可用路径时保持 `HOLD`，水平漂移不超过 0.10 米，释放规划器后原地降落 |
+| `-e FRONTARC_RECORD=1` | 保存从 RViz2 指点到落地的 `rviz.mp4` |
+
+- [PX4 v1.16.0 和 Gazebo Harmonic](https://docs.px4.io/v1.16/en/sim_gazebo_gz/) 使用 X500 动力学。PX4 融合模拟的[外部视觉里程计](https://docs.px4.io/v1.16/en/ros/external_position_estimation)，关闭 GPS 融合。MAVROS 通过容器内 UDP 连接，实机仍走 `/dev/ttyACM0:921600`。
+- [RealSense D455](https://www.realsenseai.com/wp-content/uploads/2026/03/RealSense-D400-Series-Datasheet-Mar-2026.pdf#page=84) 采用理想深度相机近似，配置为 848×480、30 Hz、水平视场 87°，有效距离取 0.35～10 米。假定相机在机体原点前方 18 厘米、上方 2 厘米，输出毫米深度和相机内参。实机安装位置以测量为准。
+- [仿真测试](../tests/sitl) 使用仓库 ONNX 模型和 CPU 推理。确认 RViz2 画出机头和点云后，每轮只点击一个约 2.75 米外的目标。有柱场景要求起点到目标的直线穿过立柱，实测轨迹需满足配置的中心到障碍表面的距离。净空另扣除 0.40 米桨盘包络半径和采样余量。检查全程无障碍物接触、落点水平误差不超过 0.30 米。用 ULog 和 Gazebo 接触记录复核飞行模式、外部视觉融合、触地、落地检测和普通上锁顺序。
+- 容器内用地面站心跳维持 PX4 数据链路，用 PX4 控制台模拟飞手切档。仿真默认用 Cyclone DDS，降低软件渲染和录屏的调度优先级，RViz2 限为 5 帧/秒。实机保留原来的 Fast DDS、相机共享内存和遥控器切档方式。
+- 超时或空中出现 `STOP` 会判失败，保留该轮日志。落地上锁后的 `STOP - PX4 disarmed` 属于正常停发。
+
 ### 5.2 本机单元测试
 
 在仓库根目录运行。没有 ONNX Runtime 时会跳过 ONNX 测试。
@@ -196,7 +227,7 @@ python3 -m unittest discover -s tests -v
 
 ### 5.3 代码与模型来源
 
-保留[原论文](https://ieeexplore.ieee.org/document/10528860)的学习式规划方法和[上游许可](../src/front_arc_fly/THIRD_PARTY_LICENSES)。[FrontArc 模型](../src/front_arc_fly/models/frontarc.onnx) 使用原权重导出，保留格点顺序、评分选优、深度解码、五次多项式与偏航算法。近目标沿选中轨迹方向截短，并将末速度和末加速度设为零。移除默认远距离目标和旧控制器。规划、起飞和降落程序分别独立运行。
+保留[原论文](https://ieeexplore.ieee.org/document/10528860)的学习式规划方法和[上游许可](../src/front_arc_fly/THIRD_PARTY_LICENSES)。[FrontArc 模型](../src/front_arc_fly/models/frontarc.onnx) 使用原权重导出，保留格点顺序、评分选优、深度解码、五次多项式与偏航算法。RViz2 指点按目标高度规划。规划器用 D455 深度检查路径净空，直达受阻时结合模型首选方向选择绕行侧，在转弯处和目标附近减速。规划、起飞和降落程序分别独立运行。
 
 ### 5.4 验证范围
 
@@ -205,9 +236,10 @@ python3 -m unittest discover -s tests -v
 | Docker · Jammy ARM64 | 上述测试通过，覆盖 Humble 编译、MAVROS 921600 虚拟串口、RViz2 启停、1 米模拟起降和 CPU 预览 |
 | 额外模拟 · 虚拟屏幕与 MAVLink | 用合成深度和理想跟踪模型，实测 RViz2 鼠标连续给点、悬停、释放、降落上锁与遥控接管。地面 `z=0.70` 米时三次目标均为 `z=1.70` 米。该实验独立于上述 Docker 命令 |
 | Mac 离线 | 验证目标坐标换算、连续给点、起降交接、拒绝异常上锁与遥控接管。PyTorch 与 ONNX 8 组输入、重命名前后 ONNX 16 组输入和 15 个格点对照通过 |
-| 合成深度 · 理想跟踪 | 5、8、12 m 恒定深度下的 1、1.5、2 m 前向目标分别进入到达范围。3 m 恒定深度、2.5 m 目标下触及高度约束，进入 HOLD，未到达目标 |
+| 合成深度 · 理想跟踪 | 5、8、12 m 恒定深度下的 1、1.5、2 m 前向目标分别进入到达范围。3 m 恒定深度、2.5 m 目标只剩 0.5 m 净空，规划器保持 HOLD，未前移 |
+| Docker · PX4 SITL + Gazebo | 在 X500、模拟外部视觉和理想 D455 深度下，验证了起飞、RViz2 单目标绕柱、悬停、降落上锁和退出 Offboard。仿真超时保护与实机相同 |
 | JetPack 6.2.3 | 另在 ARM64 容器解包 NVIDIA 官方软件包，已加载 TensorRT 10.3 和 CUDA 12.6，检查了 Python 接口和 `trtexec` 选项。引擎构建与 GPU 推理待 Jetson 验证 |
-| PX4 与实机 | 待验证固件行为、定位、外参、起降、接管与断流。离线测试未模拟真实动力学和惯性制动 |
+| 实机 | 待验证实际机架动力学、MicoAir743v3 固件和遥控接管、MicoVIO 延迟与漂移、D455 外参和深度噪声、起降与断流处置 |
 
 ### 5.5 重新导出模型（可选）
 

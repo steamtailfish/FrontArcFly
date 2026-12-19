@@ -28,12 +28,12 @@ class Takeoff:
 
     def finished(self, f, now):
         return (f.mode == 'OFFBOARD' and f.armed and f.landed == AIR and
-                self.settled is not None and now - self.settled >= 0.8 and
+                self.settled is not None and now - self.settled >= 1.0 and
                 self.at_height(f))
 
     def at_height(self, f):
-        return (abs(self.base.position[2] + self.height - f.pose.position[2]) < 0.10
-                and np.linalg.norm(f.pose.velocity) < 0.13 and
+        return (abs(self.base.position[2] + self.height - f.pose.position[2]) < 0.08
+                and np.linalg.norm(f.pose.velocity) < 0.10 and
                 np.linalg.norm((f.pose.position - self.base.position)[:2]) < 0.20)
 
     def step(self, f, now):

@@ -1,6 +1,7 @@
 """No ROS dependencies. Times passed to the controller are monotonic seconds."""
 from dataclasses import dataclass, fields
 import numpy as np
+from .clearance import Blocked
 from .poly_solver import calculate_yaw, wrap_to_pi
 
 
@@ -10,6 +11,7 @@ class Limits:
     radius: float = 3.0
     vertical: float = 0.45
     arrival: float = 0.30
+    obstacle_clearance: float = 0.60
     tracking_error: float = 0.55
     max_velocity: float = 1.25
     max_acceleration: float = 1.5
@@ -96,6 +98,9 @@ class Control:
         self.origin[2] = flight_z
         self.last_tick = now
         self.hold('waiting for goal')
+        if self.live and abs(flight_z - self.pose.position[2]) < .08:
+            # Continue the relay's settled takeoff setpoint through handoff.
+            self.reference[0, 2] = flight_z
 
     def hold(self, reason):
         self.generation += 1
@@ -125,16 +130,25 @@ class Control:
             raise ValueError('goal outside forward cone')
         self.generation += 1
         self.goal, self.goal_at = goal, now
+        # A same-altitude preview must behave like a 2D Goal Pose as well.
+        self.planar = planar or abs(goal[2] - self.origin[2]) < 1e-3
         self.approach = delta.copy()
         self.stage, self.reason = 'PLAN', 'waiting for fresh FrontArc output'
 
-    def accept(self, planner, generation, end, captured, now):
+    def accept(self, planner, generation, end, captured, now, *, clearance=None):
         if generation != self.generation or self.goal is None:
             return
         if now - captured > self.limits.plan_timeout or not np.isfinite(end).all():
             self.hold('late or invalid prediction')
             return
-        self.poly = planner.polynomial(self.reference, end, self.goal)
+        self.poly = planner.polynomial(self.reference, end, self.goal, planar=self.planar)
+        self.aim = self.goal
+        if clearance is not None:
+            try:
+                self.poly, self.aim = clearance.segment(self.poly, self.pose, self.reference, self.goal, end, now)
+            except Blocked as exc:
+                self.hold(str(exc))
+                return
         self.plan_at, self.poly_at = captured, now
         self.stage, self.reason = 'TRACK', 'FrontArc'
 
@@ -148,9 +162,15 @@ class Control:
             self.stop(reason or 'control timing or measured position out of bounds')
             return None
         if self.goal is not None:
-            if np.linalg.norm(self.goal - self.pose.position) <= self.limits.arrival:
+            remaining = self.goal - self.pose.position
+            distance = np.linalg.norm(remaining)
+            closing = np.dot(remaining, self.pose.velocity) / max(distance, 1e-6)
+            passed = np.dot(remaining, self.approach) <= 0
+            # Capturing the edge of the arrival sphere at cruising speed makes
+            # PX4 fly back to that edge after braking. Finish the approach first.
+            if distance <= self.limits.arrival and (closing < .15 or distance < .10 or passed):
                 self.hold('arrived')
-            elif np.dot(self.goal - self.pose.position, self.approach) <= 0:
+            elif passed:
                 self.hold('passed goal plane')
             elif now - self.goal_at > self.limits.goal_timeout:
                 self.hold('goal timeout')
@@ -167,7 +187,7 @@ class Control:
                 self.hold('reference outside limits')
             else:
                 self.reference = np.array([p, v, a])
-                self.yaw, _ = calculate_yaw(v, self.goal - p, self.yaw, dt, max_yaw_rate=0.15)
+                self.yaw, _ = calculate_yaw(v, self.aim - p, self.yaw, dt, max_yaw_rate=0.15)
         if np.linalg.norm(self.reference[0] - self.pose.position) > self.limits.tracking_error:
             self.stop('excess tracking error')
             return None

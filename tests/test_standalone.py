@@ -68,6 +68,26 @@ class Standalone(unittest.TestCase):
         self.assertIsNone(self.r.role)
         np.testing.assert_array_equal(self.r.target.velocity, 0)
 
+    def test_settled_takeoff_keeps_height_but_interrupted_climb_holds_current_z(self):
+        for speed, expected in ((0., 5.), (.25, 4.95)):
+            with self.subTest(speed=speed):
+                self.setUp()
+                self.prepare()
+                self.r.acquire('takeoff', self.f, self.t)
+                self.update()
+                self.r.accept(Target.hold(self.f.pose, ground=True), self.f, self.t)
+                self.r.tick(self.f, self.t)
+                self.f.armed = True
+                for i in range(135):
+                    self.update(.01 if i < 95 else 0., .25 if i < 95 else speed, AIR)
+                    target = Target.hold(self.f.pose)
+                    target.position[2] = min(5., self.z + .10)
+                    target.velocity[2] = speed
+                    self.r.accept(target, self.f, self.t)
+                    self.r.tick(self.f, self.t)
+                self.release()
+                self.assertAlmostEqual(self.r.target.position[2], expected)
+
     def test_independent_process_sequence(self):
         self.prepare()
         takeoff = Takeoff(1.)
