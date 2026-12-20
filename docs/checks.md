@@ -158,7 +158,9 @@ ros2 service type /mavros/cmd/command
 
 ## 代码与模型来源
 
-保留[原论文](https://ieeexplore.ieee.org/document/10528860)的学习式规划方法和[上游许可](../src/front_arc_fly/THIRD_PARTY_LICENSES)。[FrontArc 模型](../src/front_arc_fly/models/frontarc.onnx) 使用原权重导出，保留格点顺序、评分选优、深度解码、五次多项式与偏航算法。RViz2 指点按目标高度规划。规划器用 D455 深度检查路径净空，直达受阻时结合模型首选方向选择绕行侧，在转弯处和目标附近减速。规划、起飞和降落程序分别独立运行。
+保留[原论文](https://ieeexplore.ieee.org/document/10528860)的学习式规划方法和[上游许可](../src/front_arc_fly/THIRD_PARTY_LICENSES)。[FrontArc 模型](../src/front_arc_fly/models/frontarc.onnx) 使用原权重导出，保留格点顺序、评分选优、深度解码和偏航算法。RViz2 指点按目标高度规划。
+
+直达受阻时，规划器先用 D455 检查障碍物两侧是否有可见开口，再在五次多项式上叠加六次侧向偏移，生成候选弧线。画面边缘之外的未知区域不能作为开口依据。每次重规划都从当前参考位置、速度和加速度接续，检查 D455 净空、飞行范围、速度和加速度，再结合模型首选方向、路径长度和前一条曲线选择轨迹。机头朝弯道前方转动，目标处的参考速度和加速度为零。若没有可行曲线，规划器转入 `HOLD`。
 
 ## 📚 参考资料
 
