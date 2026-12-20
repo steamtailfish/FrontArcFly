@@ -1,7 +1,7 @@
 """No ROS dependencies. Times passed to the controller are monotonic seconds."""
 from dataclasses import dataclass, fields
 import numpy as np
-from .clearance import Blocked
+from .clearance import Blocked, RollingArc
 from .poly_solver import calculate_yaw, wrap_to_pi
 
 
@@ -166,6 +166,12 @@ class Control:
             distance = np.linalg.norm(remaining)
             closing = np.dot(remaining, self.pose.velocity) / max(distance, 1e-6)
             passed = np.dot(remaining, self.approach) <= 0
+            # A curved final approach can cross the original chord plane
+            # sideways. Only continue while both measured motion and the
+            # checked return segment still converge within the tracking bound.
+            if (passed and isinstance(self.poly, RollingArc) and distance <= self.limits.tracking_error
+                    and closing > .15 and remaining @ (self.goal - self.reference[0]) > 0):
+                passed = False
             # Capturing the edge of the arrival sphere at cruising speed makes
             # PX4 fly back to that edge after braking. Finish the approach first.
             if distance <= self.limits.arrival and (closing < .15 or distance < .10 or passed):

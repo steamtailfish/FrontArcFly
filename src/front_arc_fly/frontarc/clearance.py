@@ -12,34 +12,57 @@ class Blocked(ValueError):
 
 
 class RollingArc(Poly5Solver):
-    """Quintic boundary solution plus a lateral term with zero endpoint P/V/A."""
+    """Quintic boundary solution plus 64 u³ w³ (a + b w + c w²), w = 1-u."""
 
-    def __init__(self, reference, goal, duration, offset):
+    def __init__(self, reference, goal, duration, offset, tilt=0., bend=0.):
         super().__init__(*reference, goal, np.zeros(3), np.zeros(3), duration)
-        self.offset = offset
+        self.offset, self.tilt, self.bend = offset, tilt, bend
+
+    def continuation(self, duration):
+        # Restrict the old curve to its tail. Its final three powers in w
+        # determine the residual after matching position, velocity and acceleration.
+        r = duration / self.duration
+        c = r**8 * self.bend
+        b = r**7 * (self.tilt - 3*self.bend) + 3*c
+        a = r**6 * (self.offset - 3*self.tilt + 3*self.bend) + 3*(b-c)
+        return a, b, c
+
+    def lateral(self, t, order):
+        u = t / self.duration
+        w = 1 - u
+        f = self.offset + w * (self.tilt + w*self.bend)
+        g = -self.tilt - 2*w*self.bend
+        h = 2*self.bend
+        # Product rule for (u*w)^3 times the quadratic above.
+        p = (u*w)**3
+        if order == 0:
+            return 64*p*f
+        d = 3*(u*w)**2*(1-2*u)
+        if order == 1:
+            return 64*(d*f + p*g) / self.duration
+        dd = 6*u*w*(1-5*u*w)
+        if order == 2:
+            return 64*(dd*f + 2*d*g + p*h) / self.duration**2
+        ddd = 6*(1-2*u)*(1-10*u*w)
+        if order == 3:
+            return 64*(ddd*f + 3*dd*g + 3*d*h) / self.duration**3
+        dddd = 6*(-12 + 60*u*w)
+        return 64*(dddd*f + 4*ddd*g + 6*dd*h) / self.duration**4
 
     def get_position(self, t):
-        u = t / self.duration
-        return super().get_position(t) + self.offset * (64 * (u * (1-u))**3)
+        return super().get_position(t) + self.lateral(t, 0)
 
     def get_velocity(self, t):
-        u = t / self.duration
-        return super().get_velocity(t) + self.offset * (192 * u**2 * (1-u)**2 * (1-2*u) / self.duration)
+        return super().get_velocity(t) + self.lateral(t, 1)
 
     def get_acceleration(self, t):
-        u = t / self.duration
-        return super().get_acceleration(t) + self.offset * (
-            384 * u * (1-u) * (1-5*u+5*u*u) / self.duration**2)
+        return super().get_acceleration(t) + self.lateral(t, 2)
 
     def get_jerk(self, t):
-        u = t / self.duration
-        return super().get_jerk(t) + self.offset * (
-            384 * (1-12*u+30*u**2-20*u**3) / self.duration**3)
+        return super().get_jerk(t) + self.lateral(t, 3)
 
     def get_snap(self, t):
-        u = t / self.duration
-        return super().get_snap(t) + self.offset * (
-            384 * (-12+60*u-60*u**2) / self.duration**4)
+        return super().get_snap(t) + self.lateral(t, 4)
 
 
 class DepthClearance:
@@ -69,9 +92,12 @@ class DepthClearance:
         if generation != self.generation:
             self.origin = origin[:2].copy()
             self.axis = self.deadline = None
-            self.coefficient = 0.
+            self.previous = None
+            self.wide = False
             self.braking = False
-            self.final_range = min(1.2 * self.limits.speed, .5 * np.linalg.norm(goal-pose.position))
+            # Closely spaced RViz clicks need a rest-to-rest approach. Switching
+            # from a cruising primitive halfway through leaves too little braking room.
+            self.final_range = 1.2 * self.limits.speed
             self.free = np.ones((2*self.mid+1, 2*self.mid+1), np.uint8)
             self.distance = None
             self.generation = generation
@@ -128,6 +154,12 @@ class DepthClearance:
             distance = np.linalg.norm(delta)
             if distance < self.limits.arrival:
                 raise Blocked('no clear approach')
+            # A subsequent RViz goal may be at the edge of the forward cone.
+            # Face the blocked line from hover before testing both openings.
+            forward = self.rotation[:2, 0]
+            if (np.linalg.norm(reference[1:]) < .01 and np.linalg.norm(pose.velocity) < .12
+                    and delta @ forward < .996 * distance * np.linalg.norm(forward)):
+                return Poly5Solver(*reference, start, np.zeros(3), np.zeros(3), 1.), goal
             self.axis = np.array([-delta[1], delta[0], 0.]) / distance
             self.open_sides = self.visible_sides(pose, start, goal)
             # Budget for lateral travel and a rest-to-rest speed profile.
@@ -135,14 +167,25 @@ class DepthClearance:
             self.horizon = max(4., 2.65 * length / self.limits.speed)
 
         duration = max(.8, self.deadline - now) if self.deadline is not None else self.horizon
-        offset = self.select_offset(reference, goal, prediction, duration)
-        path = RollingArc(reference, goal, duration, offset)
+        try:
+            path = self.select_arc(reference, goal, prediction, duration)
+        except Blocked:
+            # Before launch only, try an earlier departure and later return
+            # through the same measured opening. Never switch families in flight.
+            if self.deadline is not None or self.wide or not self.open_sides.any() or any(
+                    np.linalg.norm(v) >= .01 for v in reference[1:]):
+                raise
+            self.wide = True
+            # Give the sharper entry and exit more time at the same limits.
+            self.horizon *= 1.15
+            duration = self.horizon
+            path = self.select_arc(reference, goal, prediction, duration)
+        self.previous = path
         # Lead the turn with the camera. Only align in place before departure.
         ahead = path.get_position(self.samples[:, 0] * duration) - start
         lengths = np.linalg.norm(ahead, axis=1)
         direction = ahead[np.argmax(lengths >= min(.55, lengths.max()))]
         aim = start + direction / max(np.linalg.norm(direction), .001)
-        self.coefficient = (offset @ self.axis) / duration**6
         if self.deadline is None:
             if (np.linalg.norm(reference[1]) < .01 and np.linalg.norm(reference[2]) < .01
                     and direction @ pose.rotation[:, 0] < .92*np.linalg.norm(direction)):
@@ -150,24 +193,33 @@ class DepthClearance:
             self.deadline = now + duration
         return path, aim
 
-    def select_offset(self, reference, goal, prediction, duration):
+    def select_arc(self, reference, goal, prediction, duration):
         start = reference[0]
-        # The restricted tail of a sixth degree curve has the same leading
-        # coefficient in physical time. Include that exact continuation.
-        prior = self.coefficient * duration**6
-        if self.deadline is None and self.coefficient == 0.:
+        if self.deadline is None:
             negative, positive = self.open_sides
             choices = np.arange(-self.limits.radius, self.limits.radius, self.cell)
             choices = choices[((choices < 0) & negative) | ((choices > 0) & positive)]
+            if self.previous is not None:
+                choices = choices[choices * (self.previous.offset @ self.axis) > 0]
             if not choices.size:
                 raise Blocked('no clear detour')
+            offsets = choices[:, None] * self.axis
+            # Multiply the original bump by 1 + 2*(2*w-1)^2 to widen
+            # both shoulders without increasing its peak displacement.
+            if self.wide:
+                a, b, c = 3*offsets, -8*offsets, 8*offsets
+            else:
+                a, b, c = offsets, 0., 0.
+            prior = 0.
+            if self.previous is not None:
+                prior = self.previous.offset + .5*self.previous.tilt + .25*self.previous.bend
         else:
-            # Bound changes in initial jerk as the remaining horizon shrinks.
+            prior, b, c = self.previous.continuation(duration)
+            # Include the exact continuation and bound changes in initial jerk.
             span = min(.45, .002 * duration**3)
-            choices = prior + span * np.arange(-15, 16) / 15
-        offsets = choices[:, None] * self.axis
+            offsets = a = prior + span * np.arange(-15, 16)[:, None] / 15 * self.axis
         t = self.samples * duration
-        curves = RollingArc(reference, goal, duration, offsets)
+        curves = RollingArc(reference, goal, duration, a, b, c)
         points = curves.get_position(t)
         xy = points[:, :, :2]
         # Samples x candidates x xyz. Each candidate shares the same vertical
@@ -182,6 +234,7 @@ class DepthClearance:
         safe &= norm(curves.get_acceleration(t)).max(axis=0) <= self.limits.max_acceleration
         if not safe.any():
             raise Blocked('no clear detour')
+        indices = np.flatnonzero(safe)
         xy, steps, offsets = xy[:, safe], steps[:, safe], offsets[safe]
         margin = self.gaps(xy).min(axis=0) - steps.max(axis=0)/2
         # Reserve extra space for the far face hidden behind a depth return.
@@ -197,15 +250,18 @@ class DepthClearance:
         align = (look @ preferred) / np.maximum(np.linalg.norm(look, axis=1), .01)
         # During initial alignment keep the chosen side even if a new camera
         # heading makes the model favour the opposite opening.
-        change = np.linalg.norm(offsets - prior*self.axis, axis=1)
+        change = np.linalg.norm(offsets - prior, axis=1)
         cost = steps.sum(axis=0) - .35 * align + 4 * np.maximum(self.required + self.extra_margin - margin, 0.)
         if self.deadline is not None:
             # Penalize deviation from the last curve but allow fresh depth and
             # the newly selected network direction to reshape the remaining arc.
             cost += 18 * change**2 + .75 * change
-        elif self.coefficient != 0.:
+        elif self.previous is not None:
             cost += 2 * change
-        return offsets[np.argmin(np.where(safe, cost, np.inf))]
+        idx = indices[np.argmin(np.where(safe, cost, np.inf))]
+        if self.deadline is None and self.wide:
+            b, c = b[idx], c[idx]
+        return RollingArc(reference, goal, duration, a[idx], b, c)
 
     def segment(self, nominal, pose, reference, goal, prediction, now):
         poly, aim = self.route(nominal, pose, reference, goal, prediction, now)
@@ -244,7 +300,8 @@ class DepthClearance:
             if np.linalg.norm(goal-start) > self.final_range and self.clear(nominal):
                 return nominal, goal
             self.braking = True
-            self.brake_until = now + max(2.2, 1.875*np.linalg.norm(goal-start)/(.60*self.limits.speed))
+            speed = .40 if np.linalg.norm(reference[1:]) < .01 else .60
+            self.brake_until = now + max(2.2, 1.875*np.linalg.norm(goal-start)/(speed*self.limits.speed))
         duration = max(.8, self.brake_until-now)
         poly = Poly5Solver(*reference, goal, np.zeros(3), np.zeros(3), duration)
         if not self.clear(poly):
